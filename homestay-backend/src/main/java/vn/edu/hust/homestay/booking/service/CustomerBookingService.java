@@ -195,6 +195,20 @@ public class CustomerBookingService {
         }
         cleanupUploadIfTransactionRollsBack(target);
 
+        // Đóng các phiên đặt cọc trực tuyến (VNPay) chưa hoàn tất trước đó khi khách chuyển sang gửi chứng từ thủ công
+        List<Payment> abandonedOnlineDeposits = paymentRepository
+                .findByBookingIdAndTypeAndStatus(booking.getId(), Payment.PaymentType.DEPOSIT, Payment.PaymentStatus.PENDING)
+                .stream()
+                .filter(existing -> existing.getMethod() != null && existing.getMethod().isOnlineGateway())
+                .toList();
+        if (!abandonedOnlineDeposits.isEmpty()) {
+            for (Payment abandoned : abandonedOnlineDeposits) {
+                abandoned.setStatus(Payment.PaymentStatus.REJECTED);
+                abandoned.setRejectionReason("Phiên thanh toán trực tuyến chưa hoàn tất — khách đã chuyển sang chuyển khoản thủ công");
+            }
+            paymentRepository.saveAllAndFlush(abandonedOnlineDeposits);
+        }
+
         Payment payment = new Payment();
         payment.setBookingId(booking.getId());
         payment.setHomestayId(booking.getHomestayId());

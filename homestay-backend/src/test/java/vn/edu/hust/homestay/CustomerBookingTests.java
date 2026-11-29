@@ -1322,6 +1322,58 @@ class CustomerBookingTests {
     }
 
     @Test
+    @DisplayName("API-CUS-05: Khi khách chuyển sang gửi chứng từ chuyển khoản thủ công, các phiên VNPay PENDING bỏ dở trước đó tự động đóng (REJECTED)")
+    void submitDeposit_ClosesAbandonedPendingVnPaySession() throws Exception {
+        LocalDate checkIn = findFreeCheckInDate(8);
+        CreateBookingRequest req = bookingRequest(checkIn, 2, 2);
+        String responseJson = mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        Long bookingId = objectMapper.readTree(responseJson).path("data").path("id").asLong();
+        Booking booking = bookingRepository.findById(bookingId).orElseThrow();
+
+        // Giả lập khách đã bấm mở trang VNPay rồi tắt ngang nên còn 1 bản ghi VNPAY PENDING
+        Payment abandonedVnPay = new Payment();
+        abandonedVnPay.setBookingId(booking.getId());
+        abandonedVnPay.setHomestayId(booking.getHomestayId());
+        abandonedVnPay.setType(Payment.PaymentType.DEPOSIT);
+        abandonedVnPay.setAmount(booking.getDepositAmount());
+        abandonedVnPay.setMethod(Payment.PaymentMethod.VNPAY);
+        abandonedVnPay.setStatus(Payment.PaymentStatus.PENDING);
+        abandonedVnPay.setProviderOrderId("DEP_" + booking.getId() + "_20261129152548_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        abandonedVnPay.setNote("Đặt cọc trực tuyến qua VNPay");
+        abandonedVnPay.setCreatedBy(customer.getId());
+        abandonedVnPay = paymentRepository.saveAndFlush(abandonedVnPay);
+
+        org.springframework.mock.web.MockMultipartFile proofFile = new org.springframework.mock.web.MockMultipartFile(
+                "proofFile", "receipt.jpg", "image/jpeg",
+                new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46});
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/v1/customer/bookings/" + bookingId + "/deposit-submissions")
+                        .file(proofFile)
+                        .param("amount", String.valueOf(booking.getDepositAmount()))
+                        .param("method", "BANK_TRANSFER")
+                        .param("referenceCode", booking.getCode() + " DAT COC")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status", is("PENDING")))
+                .andExpect(jsonPath("$.data.bookingStatus", is("PENDING_APPROVAL")));
+
+        // Phiên VNPay bỏ dở phải được tự động chuyển REJECTED; chỉ còn duy nhất 1 khoản chuyển khoản thủ công PENDING
+        Payment refreshedVnPay = paymentRepository.findById(abandonedVnPay.getId()).orElseThrow();
+        assertEquals(Payment.PaymentStatus.REJECTED, refreshedVnPay.getStatus());
+        assertNotNull(refreshedVnPay.getRejectionReason());
+
+        List<Payment> remainingPending = paymentRepository.findByBookingIdAndTypeAndStatus(
+                bookingId, Payment.PaymentType.DEPOSIT, Payment.PaymentStatus.PENDING);
+        assertEquals(1, remainingPending.size());
+        assertEquals(Payment.PaymentMethod.BANK_TRANSFER, remainingPending.get(0).getMethod());
+    }
+
+    @Test
     @DisplayName("API-CUS-09: Khách hàng điều chỉnh danh sách phòng (roomIds) thành công")
     void adjustBookingChangeRoomsSuccess() throws Exception {
         LocalDate checkIn = findFreeCheckInDate(3);

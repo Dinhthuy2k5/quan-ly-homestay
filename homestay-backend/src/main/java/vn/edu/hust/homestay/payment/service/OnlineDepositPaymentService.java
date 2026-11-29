@@ -403,28 +403,37 @@ public class OnlineDepositPaymentService {
                 paymentRepository.saveAndFlush(payment);
 
                 boolean latePaymentRefundCreated = false;
-                if (booking.getStatus() == BookingStatus.PENDING_DEPOSIT) {
+                boolean duplicateConfirmedBooking = false;
+                if (booking.getStatus() == BookingStatus.PENDING_DEPOSIT
+                        || booking.getStatus() == BookingStatus.PENDING_APPROVAL) {
                     booking.setStatus(BookingStatus.CONFIRMED);
                     booking.setApprovedAt(nowInstant);
                     booking.setApprovedBy(null);
                     bookingRepository.saveAndFlush(booking);
 
-                    // Đóng các phiên DEPOSIT PENDING cũ còn sót lại của cùng đơn đặt phòng
+                    // Đóng các phiên DEPOSIT PENDING cũ còn sót lại của cùng đơn đặt phòng (kể cả chứng từ chuyển khoản chưa duyệt)
                     List<Payment> otherPendingDeposits = paymentRepository.findByBookingIdAndTypeAndStatus(
-                            booking.getId(), PaymentType.DEPOSIT, PaymentStatus.PENDING);
+                                    booking.getId(), PaymentType.DEPOSIT, PaymentStatus.PENDING)
+                            .stream()
+                            .filter(other -> !other.getId().equals(payment.getId()))
+                            .toList();
                     for (Payment other : otherPendingDeposits) {
-                        if (!other.getId().equals(payment.getId())) {
-                            other.setStatus(PaymentStatus.REJECTED);
-                            other.setRejectionReason(truncate(
-                                    "Đơn đã hoàn tất đặt cọc qua giao dịch " + providerName + " #" + payment.getId(),
-                                    DEPOSIT_REVIEW_REASON_MAX_LENGTH));
-                        }
+                        other.setStatus(PaymentStatus.REJECTED);
+                        other.setRejectionReason(truncate(
+                                "Đơn đã hoàn tất đặt cọc qua giao dịch " + providerName + " #" + payment.getId(),
+                                DEPOSIT_REVIEW_REASON_MAX_LENGTH));
                     }
                     if (!otherPendingDeposits.isEmpty()) {
                         paymentRepository.saveAllAndFlush(otherPendingDeposits);
                     }
-                } else if (booking.getStatus() == BookingStatus.EXPIRED || booking.getStatus() == BookingStatus.CANCELLED) {
-                    // Tình huống biên: đơn vừa hết hạn/hủy đúng lúc khách thanh toán xong -> không nhả lại phòng cũ, tạo REFUND PENDING 100%
+                } else if (booking.getStatus() == BookingStatus.EXPIRED
+                        || booking.getStatus() == BookingStatus.CANCELLED
+                        || booking.getStatus() == BookingStatus.CONFIRMED
+                        || booking.getStatus() == BookingStatus.CHECKED_IN
+                        || booking.getStatus() == BookingStatus.CHECKED_OUT) {
+                    // Tình huống biên: đơn đã hết hạn/hủy HOẶC đã xác nhận cọc trước đó đúng lúc VNPay về tiền -> tự tạo REFUND PENDING 100%
+                    duplicateConfirmedBooking = booking.getStatus() != BookingStatus.EXPIRED
+                            && booking.getStatus() != BookingStatus.CANCELLED;
                     long updatedRefundTotal = (booking.getRefundAmount() == null ? 0L : booking.getRefundAmount()) + payment.getAmount();
                     booking.setRefundAmount(updatedRefundTotal);
                     bookingRepository.saveAndFlush(booking);
@@ -436,7 +445,9 @@ public class OnlineDepositPaymentService {
                     refund.setAmount(payment.getAmount());
                     refund.setMethod(payment.getMethod());
                     refund.setStatus(PaymentStatus.PENDING);
-                    refund.setNote("Tự động tạo khoản hoàn tiền do thanh toán " + providerName + " hoàn tất sau khi đơn đã hết hạn/hủy");
+                    refund.setNote(duplicateConfirmedBooking
+                            ? "Tự động tạo khoản hoàn tiền do thanh toán " + providerName + " hoàn tất trùng sau khi đơn đã xác nhận đặt cọc"
+                            : "Tự động tạo khoản hoàn tiền do thanh toán " + providerName + " hoàn tất sau khi đơn đã hết hạn/hủy");
                     refund.setCreatedBy(payment.getCreatedBy());
                     paymentRepository.saveAndFlush(refund);
                     latePaymentRefundCreated = true;
@@ -453,7 +464,9 @@ public class OnlineDepositPaymentService {
                         nowInstant,
                         resultCode,
                         latePaymentRefundCreated
-                                ? "Thanh toán " + providerName + " đã được ghi nhận nhưng đơn đặt phòng đã hết hạn trước đó. Hệ thống đã tự tạo yêu cầu hoàn tiền 100% để quản lý xử lý."
+                                ? (duplicateConfirmedBooking
+                                        ? "Thanh toán " + providerName + " đã được ghi nhận nhưng đơn đặt phòng đã xác nhận đặt cọc trước đó. Hệ thống đã tự tạo yêu cầu hoàn tiền 100% để quản lý xử lý."
+                                        : "Thanh toán " + providerName + " đã được ghi nhận nhưng đơn đặt phòng đã hết hạn trước đó. Hệ thống đã tự tạo yêu cầu hoàn tiền 100% để quản lý xử lý.")
                                 : "Đặt cọc trực tuyến qua " + providerName + " thành công! Đơn đặt phòng của bạn đã được xác nhận.",
                         latePaymentRefundCreated
                 );

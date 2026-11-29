@@ -280,6 +280,54 @@ class OnlinePaymentGatewayTests {
     }
 
     @Test
+    @DisplayName("API-PAY-07: nếu VNPay báo thành công khi đơn đang PENDING_APPROVAL thì xác nhận đơn và đóng cọc thủ công PENDING; nếu đơn đã CONFIRMED thì tạo REFUND PENDING 100%")
+    void vnPayIpnHandlesPendingApprovalAndDuplicateConfirmedBooking() {
+        // Case 1: Booking đang PENDING_APPROVAL (khách đã gửi CK thủ công nhưng lại bấm thanh toán xong ở tab VNPay cũ)
+        String txnRef1 = "DEP_520_20261129152548_AA0011";
+        Booking pendingApprovalBooking = sampleBooking(520L, 1L, 25L, BookingStatus.PENDING_APPROVAL, 480_000L);
+        Payment vnPayPayment1 = sampleOnlineDeposit(7201L, 520L, 1L, 25L, 480_000L, PaymentStatus.REJECTED, txnRef1, null);
+        Payment manualPending = new Payment();
+        manualPending.setId(7202L);
+        manualPending.setBookingId(520L);
+        manualPending.setHomestayId(1L);
+        manualPending.setType(PaymentType.DEPOSIT);
+        manualPending.setMethod(PaymentMethod.BANK_TRANSFER);
+        manualPending.setStatus(PaymentStatus.PENDING);
+        manualPending.setAmount(480_000L);
+        manualPending.setCreatedBy(25L);
+        bookingStore.put(520L, pendingApprovalBooking);
+        paymentStore.put(7201L, vnPayPayment1);
+        paymentStore.put(7202L, manualPending);
+
+        Map<String, String> ipn1 = buildSignedVnPayParams(txnRef1, 480_000L, "14991111", "00", "00");
+        assertEquals("00", onlineDepositService.handleVnPayIpn(ipn1).get("RspCode"));
+        assertEquals(PaymentStatus.CONFIRMED, vnPayPayment1.getStatus());
+        assertEquals(BookingStatus.CONFIRMED, pendingApprovalBooking.getStatus());
+        assertEquals(PaymentStatus.REJECTED, manualPending.getStatus());
+
+        // Case 2: Booking đã CONFIRMED (Manager đã duyệt CK thủ công) nhưng IPN VNPay từ tab cũ về trễ -> tự tạo REFUND PENDING 100%
+        String txnRef2 = "DEP_521_20261129152548_BB0022";
+        Booking alreadyConfirmedBooking = sampleBooking(521L, 1L, 25L, BookingStatus.CONFIRMED, 480_000L);
+        Payment vnPayPayment2 = sampleOnlineDeposit(7203L, 521L, 1L, 25L, 480_000L, PaymentStatus.REJECTED, txnRef2, null);
+        bookingStore.put(521L, alreadyConfirmedBooking);
+        paymentStore.put(7203L, vnPayPayment2);
+
+        Map<String, String> ipn2 = buildSignedVnPayParams(txnRef2, 480_000L, "14992222", "00", "00");
+        assertEquals("00", onlineDepositService.handleVnPayIpn(ipn2).get("RspCode"));
+        assertEquals(PaymentStatus.CONFIRMED, vnPayPayment2.getStatus());
+        assertEquals(BookingStatus.CONFIRMED, alreadyConfirmedBooking.getStatus());
+        assertEquals(480_000L, alreadyConfirmedBooking.getRefundAmount());
+
+        List<Payment> duplicateRefunds = paymentStore.values().stream()
+                .filter(p -> p.getBookingId().equals(521L) && p.getType() == PaymentType.REFUND)
+                .toList();
+        assertEquals(1, duplicateRefunds.size());
+        assertEquals(PaymentMethod.VNPAY, duplicateRefunds.get(0).getMethod());
+        assertEquals(PaymentStatus.PENDING, duplicateRefunds.get(0).getStatus());
+        assertEquals(480_000L, duplicateRefunds.get(0).getAmount());
+    }
+
+    @Test
     @DisplayName("VNPay API v2.1.0 (mục 2.5.5.2): xác thực chữ ký HMAC-SHA512 gói tin phản hồi refund")
     void vnPayRefundResponseSignatureVerification() {
         ObjectMapper mapper = new ObjectMapper();

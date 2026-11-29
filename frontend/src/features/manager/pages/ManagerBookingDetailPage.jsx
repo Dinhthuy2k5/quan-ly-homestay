@@ -1609,13 +1609,36 @@ export default function ManagerBookingDetailPage() {
                 {booking.payments.map((payment) => {
                   const isDeposit = payment.paymentType === 'DEPOSIT';
                   const isRefund = payment.paymentType === 'REFUND';
+                  const isOnlineDeposit = isDeposit && isOnlinePaymentMethod(payment.paymentMethod);
                   const refundOnlineMethod = isRefund
                     ? (isOnlinePaymentMethod(payment.paymentMethod) ? payment.paymentMethod : onlineDepositMethod)
                     : null;
                   const isOnlineRefund = Boolean(refundOnlineMethod);
                   const refundProviderLabel = formatPaymentMethodLabel(refundOnlineMethod);
-                  const canReview = isDeposit && payment.status === 'PENDING' && booking.status === 'PENDING_APPROVAL';
+                  // Chỉ duyệt chứng từ thủ công với khoản chuyển khoản; giao dịch VNPay do cổng tự đối soát
+                  const canReview =
+                    isDeposit && !isOnlineDeposit && payment.status === 'PENDING' && booking.status === 'PENDING_APPROVAL';
                   const canConfirmRefund = isRefund && payment.status === 'PENDING';
+                  const statusBadgeClass =
+                    payment.status === 'CONFIRMED'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : payment.status === 'REJECTED'
+                        ? isOnlineDeposit
+                          ? 'bg-gray-100 text-gray-600'
+                          : 'bg-rose-50 text-rose-700'
+                        : isOnlineDeposit
+                          ? 'bg-sky-50 text-sky-700'
+                          : 'bg-amber-50 text-amber-800';
+                  const statusBadgeLabel =
+                    payment.status === 'CONFIRMED'
+                      ? 'Đã xác nhận'
+                      : payment.status === 'REJECTED'
+                        ? isOnlineDeposit
+                          ? 'Chưa hoàn tất'
+                          : 'Bị từ chối'
+                        : isOnlineDeposit
+                          ? 'Chờ thanh toán cổng'
+                          : 'Chờ xác nhận';
                   return (
                     <div key={payment.id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0 space-y-1">
@@ -1623,8 +1646,8 @@ export default function ManagerBookingDetailPage() {
                           <span className="font-semibold text-[var(--color-ink)]">
                             {isDeposit ? 'Tiền đặt cọc' : isRefund ? 'Khoản hoàn tiền' : 'Thanh toán trả phòng'}
                           </span>
-                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${payment.status === 'CONFIRMED' ? 'bg-emerald-50 text-emerald-700' : payment.status === 'REJECTED' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`}>
-                            {payment.status === 'CONFIRMED' ? 'Đã xác nhận' : payment.status === 'REJECTED' ? 'Bị từ chối' : 'Chờ xác nhận'}
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass}`}>
+                            {statusBadgeLabel}
                           </span>
                         </div>
                         <p className="text-sm text-[var(--color-body)]">{formatVnd(payment.amount)} · {formatPaymentMethodLabel(payment.paymentMethod)}</p>
@@ -1661,7 +1684,11 @@ export default function ManagerBookingDetailPage() {
                           </p>
                         )}
                         {payment.note && <p className="text-xs text-[var(--color-muted)]">Ghi chú: {payment.note}</p>}
-                        {payment.rejectionReason && <p className="text-xs text-rose-700">Lý do từ chối: {payment.rejectionReason}</p>}
+                        {payment.rejectionReason && (
+                          <p className={`text-xs ${isOnlineDeposit ? 'text-[var(--color-muted)]' : 'text-rose-700'}`}>
+                            {isOnlineDeposit ? 'Trạng thái phiên:' : 'Lý do từ chối:'} {payment.rejectionReason}
+                          </p>
+                        )}
                         {payment.createdAt && <p className="text-xs text-[var(--color-muted)]">Gửi lúc {formatDateTime(payment.createdAt)}</p>}
                         {isRefund && payment.confirmedAt && <p className="text-xs text-emerald-700">Đã hoàn lúc {formatDateTime(payment.confirmedAt)}</p>}
                       </div>

@@ -638,6 +638,12 @@ public class ManagerBookingService {
         if (payment.getStatus() != Payment.PaymentStatus.PENDING) {
             throw BusinessException.conflict("PAYMENT_ALREADY_REVIEWED", "Khoản đặt cọc đã được xử lý");
         }
+        // Giao dịch qua cổng trực tuyến (VNPay) được hệ thống tự đối soát, không cho phép duyệt chứng từ thủ công
+        if (payment.getMethod() != null && payment.getMethod().isOnlineGateway()) {
+            throw BusinessException.badRequest(
+                    "PAYMENT_METHOD_NOT_REVIEWABLE",
+                    "Giao dịch đặt cọc trực tuyến qua cổng thanh toán được đối soát tự động, không thể duyệt chứng từ thủ công");
+        }
 
         Instant now = Instant.now();
         LocalDateTime nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
@@ -674,6 +680,20 @@ public class ManagerBookingService {
                 booking.setStatus(BookingStatus.CONFIRMED);
                 booking.setApprovedBy(principal.getId());
                 booking.setApprovedAt(now);
+
+                // Đóng các phiên đặt cọc PENDING cũ còn sót lại của cùng đơn (VD: phiên VNPay khách bỏ dở trước đó)
+                List<Payment> leftoverPendingDeposits = paymentRepository.findByBookingIdAndTypeAndStatus(
+                                booking.getId(), Payment.PaymentType.DEPOSIT, Payment.PaymentStatus.PENDING)
+                        .stream()
+                        .filter(other -> !other.getId().equals(payment.getId()))
+                        .toList();
+                if (!leftoverPendingDeposits.isEmpty()) {
+                    for (Payment other : leftoverPendingDeposits) {
+                        other.setStatus(Payment.PaymentStatus.REJECTED);
+                        other.setRejectionReason("Đơn đã hoàn tất xác nhận đặt cọc qua giao dịch #" + payment.getId());
+                    }
+                    paymentRepository.saveAllAndFlush(leftoverPendingDeposits);
+                }
             } else if (booking.getHoldExpiresAt() != null && booking.getHoldExpiresAt().isAfter(nowUtc)) {
                 booking.setStatus(BookingStatus.PENDING_DEPOSIT);
             } else {

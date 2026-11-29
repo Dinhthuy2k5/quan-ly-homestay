@@ -1240,6 +1240,54 @@ class ManagerBookingTests {
     }
 
     @Test
+    @DisplayName("API-MGR-BOOK-05 chặn duyệt chứng từ thủ công trên giao dịch VNPay (400 PAYMENT_METHOD_NOT_REVIEWABLE) và tự đóng VNPay PENDING khi duyệt cọc chuyển khoản")
+    void reviewDepositBlocksVnPayAndClosesLeftoverPendingVnPayWhenApprovingManual() throws Exception {
+        LocalDate checkIn = LocalDate.now().plusDays(60);
+        Booking booking = createSampleBooking(homestay1Id, room1, "HS-DEP-VNP-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988001782", "Khách bỏ dở VNPay chuyển sang CK", checkIn, checkIn.plusDays(2), BookingStatus.PENDING_APPROVAL);
+        Payment manualPayment = createPendingDeposit(booking, booking.getDepositAmount());
+
+        // Tạo 1 phiên VNPay PENDING còn sót lại (mô phỏng dữ liệu cũ trên đơn đang chờ duyệt)
+        Payment leftoverVnPay = new Payment();
+        leftoverVnPay.setBookingId(booking.getId());
+        leftoverVnPay.setHomestayId(booking.getHomestayId());
+        leftoverVnPay.setType(Payment.PaymentType.DEPOSIT);
+        leftoverVnPay.setAmount(booking.getDepositAmount());
+        leftoverVnPay.setMethod(Payment.PaymentMethod.VNPAY);
+        leftoverVnPay.setStatus(Payment.PaymentStatus.PENDING);
+        leftoverVnPay.setProviderOrderId("DEP_" + booking.getId() + "_20261129152548_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        leftoverVnPay.setCreatedBy(booking.getCreatedBy());
+        leftoverVnPay = paymentRepository.saveAndFlush(leftoverVnPay);
+
+        // 1. Cố duyệt thủ công trên khoản VNPay -> 400 PAYMENT_METHOD_NOT_REVIEWABLE
+        String vnPayApproveBody = objectMapper.writeValueAsString(java.util.Map.of(
+                "paymentId", leftoverVnPay.getId(), "decision", "APPROVE"));
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/deposit-review")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(vnPayApproveBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("PAYMENT_METHOD_NOT_REVIEWABLE")));
+
+        assertEquals("PENDING_APPROVAL", jdbcTemplate.queryForObject(
+                "SELECT status FROM bookings WHERE id = ?", String.class, booking.getId()));
+
+        // 2. Duyệt khoản chuyển khoản thủ công -> booking CONFIRMED và tự đóng phiên VNPay PENDING còn sót lại
+        String manualApproveBody = objectMapper.writeValueAsString(java.util.Map.of(
+                "paymentId", manualPayment.getId(), "decision", "APPROVE"));
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/deposit-review")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(manualApproveBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookingStatus", is("CONFIRMED")))
+                .andExpect(jsonPath("$.data.paymentStatus", is("CONFIRMED")));
+
+        assertEquals("REJECTED", jdbcTemplate.queryForObject(
+                "SELECT status FROM payments WHERE id = ?", String.class, leftoverVnPay.getId()));
+    }
+
+    @Test
     @DisplayName("API-PAY-02 ghi nhận đủ tiền mặt: payment CONFIRMED và booking CONFIRMED trong database")
     void recordDirectCashDepositConfirmsBookingAndPersistsPayment() throws Exception {
         LocalDate checkIn = LocalDate.now().plusDays(90);

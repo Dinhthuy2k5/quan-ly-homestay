@@ -1311,7 +1311,32 @@ export default function CustomerBookingDetailPage() {
                 {booking.payments.map((payment) => {
                   const isDeposit = payment.paymentType === 'DEPOSIT';
                   const isRefund = payment.paymentType === 'REFUND';
+                  const isOnlineDeposit = isDeposit && isOnlinePaymentMethod(payment.paymentMethod);
                   const title = isDeposit ? 'Tiền đặt cọc' : isRefund ? 'Khoản hoàn tiền' : 'Khoản thanh toán';
+                  const statusBadgeClass =
+                    payment.status === 'CONFIRMED'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : payment.status === 'REJECTED'
+                        ? isOnlineDeposit
+                          ? 'bg-gray-100 text-gray-600'
+                          : 'bg-rose-50 text-rose-700'
+                        : isOnlineDeposit
+                          ? 'bg-sky-50 text-sky-700'
+                          : 'bg-amber-50 text-amber-800';
+                  const statusBadgeLabel =
+                    payment.status === 'CONFIRMED'
+                      ? isRefund
+                        ? 'Đã hoàn tất'
+                        : 'Đã xác nhận'
+                      : payment.status === 'REJECTED'
+                        ? isOnlineDeposit
+                          ? 'Chưa hoàn tất'
+                          : 'Bị từ chối'
+                        : isRefund
+                          ? 'Chờ homestay hoàn tiền'
+                          : isOnlineDeposit
+                            ? 'Chờ thanh toán cổng'
+                            : 'Đang chờ xác nhận';
 
                   return (
                     <div
@@ -1323,23 +1348,8 @@ export default function CustomerBookingDetailPage() {
                           <span className="font-semibold text-sm sm:text-base text-[var(--color-ink)]">
                             {title}
                           </span>
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${payment.status === 'CONFIRMED'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : payment.status === 'REJECTED'
-                                ? 'bg-rose-50 text-rose-700'
-                                : 'bg-amber-50 text-amber-800'
-                              }`}
-                          >
-                            {payment.status === 'CONFIRMED'
-                              ? isRefund
-                                ? 'Đã hoàn tất'
-                                : 'Đã xác nhận'
-                              : payment.status === 'REJECTED'
-                                ? 'Bị từ chối'
-                                : isRefund
-                                  ? 'Chờ homestay hoàn tiền'
-                                  : 'Đang chờ xác nhận'}
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass}`}>
+                            {statusBadgeLabel}
                           </span>
                           <span className="text-xs text-[var(--color-muted)]">
                             · {formatPaymentMethodLabel(payment.paymentMethod)}
