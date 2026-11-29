@@ -3,6 +3,7 @@ package vn.edu.hust.homestay.pricing.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -234,7 +235,9 @@ public class DirectorPriceRuleChangeRequestService {
             }
         }
 
-        // --- Bước 3: Xác định phạm vi (phòng cụ thể hay toàn cơ sở) và nạp batch thông tin phòng/loại phòng ---
+        // --- Bước 3: Hợp nhất proposed_rule (nếu là UPDATE dạng partial), xác định phạm vi và nạp batch phòng/loại phòng ---
+        // Map: requestId -> ProposedRuleDto hiệu lực (nếu là bản ghi UPDATE chỉ lưu các trường thay đổi thì kế thừa trường thiếu từ targetRule)
+        Map<Long, ProposedRuleDto> effectiveProposedByRequestId = new HashMap<>(rows.size());
         // Map: requestId -> roomId hiệu lực của yêu cầu (null nếu yêu cầu áp dụng cho toàn cơ sở)
         Map<Long, Long> effectiveRoomIdByRequestId = new HashMap<>(rows.size());
         // Tập roomId cần nạp chi tiết phòng (tên, loại phòng, sức chứa, trạng thái)
@@ -245,7 +248,10 @@ public class DirectorPriceRuleChangeRequestService {
         for (PriceRuleChangeRequest row : rows) {
             ParsedProposal parsed = parsedById.get(row.getId());
             PriceRule targetRule = row.getTargetRuleId() == null ? null : targetRuleById.get(row.getTargetRuleId());
-            Long effectiveRoomId = resolveEffectiveRoomId(row, parsed, targetRule);
+            ProposedRuleDto effectiveProposed = resolveEffectiveProposedDto(row, parsed, targetRule);
+            effectiveProposedByRequestId.put(row.getId(), effectiveProposed);
+
+            Long effectiveRoomId = resolveEffectiveRoomId(row, parsed, effectiveProposed, targetRule);
             effectiveRoomIdByRequestId.put(row.getId(), effectiveRoomId);
             if (effectiveRoomId != null) {
                 roomIds.add(effectiveRoomId);
@@ -284,9 +290,9 @@ public class DirectorPriceRuleChangeRequestService {
             // Người gửi yêu cầu (Manager) và người đã duyệt/từ chối (Director, nếu đã xử lý)
             User requester = row.getRequestedBy() == null ? null : userById.get(row.getRequestedBy());
             User reviewer = row.getReviewedBy() == null ? null : userById.get(row.getReviewedBy());
-            // Kết quả giải mã cột proposed_rule và DTO đã ép kiểu (có thể null nếu JSON cũ bị lệch cấu trúc)
+            // Kết quả giải mã cột proposed_rule và DTO hiệu lực sau khi hợp nhất partial UPDATE (nếu có)
             ParsedProposal parsed = parsedById.get(row.getId());
-            ProposedRuleDto proposedDto = parsed != null ? parsed.dto() : null;
+            ProposedRuleDto proposedDto = effectiveProposedByRequestId.get(row.getId());
             // Quy tắc gốc trong price_rules ứng với targetRuleId (null nếu là yêu cầu CREATE)
             PriceRule targetRule = row.getTargetRuleId() == null ? null : targetRuleById.get(row.getTargetRuleId());
             // Phòng bị tác động (null nếu là quy tắc giá điều chỉnh toàn cơ sở)
@@ -378,7 +384,6 @@ public class DirectorPriceRuleChangeRequestService {
 
         // 2. Giải mã proposed_rule và nạp thông tin cơ sở + người gửi/người duyệt
         ParsedProposal parsed = parseProposalSafely(row);
-        ProposedRuleDto proposedDto = parsed.dto();
         Homestay homestay = homestayRepository.findById(row.getHomestayId()).orElse(null);
 
         Set<Long> userIds = new HashSet<>();
@@ -431,8 +436,11 @@ public class DirectorPriceRuleChangeRequestService {
                 .stream()
                 .collect(Collectors.toMap(RoomType::getId, RoomType::getName, (a, b) -> a));
 
+        // Hợp nhất với targetRule nếu bản ghi UPDATE trong DB chỉ lưu các trường thay đổi (partial JSON)
+        ProposedRuleDto effectiveProposedDto = resolveEffectiveProposedDto(row, parsed, targetRule);
+
         // Xác định phòng bị tác động (null nếu quy tắc áp dụng toàn cơ sở)
-        Long roomId = resolveEffectiveRoomId(row, parsed, targetRule);
+        Long roomId = resolveEffectiveRoomId(row, parsed, effectiveProposedDto, targetRule);
         Room targetRoom = roomId == null ? null : roomById.get(roomId);
         // Quy tắc giá cơ bản (BASE) đang ACTIVE hiện tại của phòng mục tiêu
         PriceRule activeBaseForRoom = roomId == null ? null : activeBaseRuleByRoomId.get(roomId);
@@ -475,7 +483,7 @@ public class DirectorPriceRuleChangeRequestService {
         } else if (roomId == null) {
             // Tính thống kê & danh sách từng phòng ACTIVE bị tác động khi áp dụng toàn cơ sở
             homestayScopeDetail = buildHomestayScopeDetail(
-                    row, proposedDto, homestayRooms, roomTypeNameById, activeBaseRuleByRoomId
+                    row, effectiveProposedDto, homestayRooms, roomTypeNameById, activeBaseRuleByRoomId
             );
             scopeSummaryForComparison = new HomestayScopeSummary(
                     homestayScopeDetail.activeRoomCount(),
@@ -486,7 +494,7 @@ public class DirectorPriceRuleChangeRequestService {
         }
 
         // 6. Quy tắc hiện hành làm mốc đối chiếu + so sánh Trước → Sau (chỉ tính cho PENDING_APPROVAL)
-        PriceRule referenceCurrentRule = resolveReferenceCurrentRule(row, proposedDto, targetRule, activeBaseForRoom);
+        PriceRule referenceCurrentRule = resolveReferenceCurrentRule(row, effectiveProposedDto, targetRule, activeBaseForRoom);
         CurrentRuleSummary currentRuleSummary = referenceCurrentRule == null
                 ? null
                 : toCurrentRuleSummary(referenceCurrentRule);
@@ -494,7 +502,7 @@ public class DirectorPriceRuleChangeRequestService {
         PriceComparisonSummary priceComparison = row.getStatus() == Status.PENDING_APPROVAL
                 ? buildPriceComparison(
                         row,
-                        proposedDto,
+                        effectiveProposedDto,
                         targetRule,
                         referenceCurrentRule,
                         activeBaseForRoom,
@@ -694,18 +702,88 @@ public class DirectorPriceRuleChangeRequestService {
     }
 
     /**
+     * Hợp nhất proposed_rule với targetRule cho yêu cầu UPDATE dạng partial JSON (chỉ lưu các trường thay đổi,
+     * VD: {"adjustValue": 25, "priority": 10} thiếu ruleType/name/adjustType/weekdays).
+     * Nếu proposed_rule là snapshot đầy đủ từ API Manager (đủ các trường cốt lõi của loại quy tắc), giữ nguyên
+     * để bảo toàn ý định xóa trắng các trường tùy chọn (weekdays, startDate, endDate, roomId).
+     */
+    private ProposedRuleDto resolveEffectiveProposedDto(
+            PriceRuleChangeRequest row,
+            ParsedProposal parsed,
+            PriceRule targetRule
+    ) {
+        if (parsed == null || parsed.dto() == null) {
+            return null;
+        }
+        ProposedRuleDto dto = parsed.dto();
+        if (row.getRequestType() != RequestType.UPDATE || targetRule == null) {
+            return dto;
+        }
+        Set<String> presentKeys = parsed.presentKeys();
+        if (!isPartialUpdateProposal(targetRule, presentKeys)) {
+            return dto;
+        }
+
+        List<String> inheritedWeekdays = parseWeekdaysCsv(targetRule.getWeekdays());
+        return ProposedRuleDto.builder()
+                .ruleType(presentKeys.contains("ruleType") && dto.getRuleType() != null
+                        ? dto.getRuleType() : targetRule.getRuleType())
+                .roomId(presentKeys.contains("roomId") ? dto.getRoomId() : targetRule.getRoomId())
+                .name(presentKeys.contains("name") && dto.getName() != null
+                        ? dto.getName() : targetRule.getName())
+                .basePrice(presentKeys.contains("basePrice") && dto.getBasePrice() != null
+                        ? dto.getBasePrice() : targetRule.getBasePrice())
+                .adjustType(presentKeys.contains("adjustType") && dto.getAdjustType() != null
+                        ? dto.getAdjustType() : targetRule.getAdjustType())
+                .adjustValue(presentKeys.contains("adjustValue") && dto.getAdjustValue() != null
+                        ? dto.getAdjustValue() : targetRule.getAdjustValue())
+                .weekdays(presentKeys.contains("weekdays")
+                        ? dto.getWeekdays()
+                        : (inheritedWeekdays.isEmpty() ? null : inheritedWeekdays))
+                .startDate(presentKeys.contains("startDate") ? dto.getStartDate() : targetRule.getStartDate())
+                .endDate(presentKeys.contains("endDate") ? dto.getEndDate() : targetRule.getEndDate())
+                .priority(presentKeys.contains("priority") && dto.getPriority() != null
+                        ? dto.getPriority() : targetRule.getPriority())
+                .action(dto.getAction())
+                .build();
+    }
+
+    /**
+     * Nhận diện JSON UPDATE dạng partial patch (thiếu ít nhất một trường bắt buộc của bản ghi đầy đủ).
+     */
+    private boolean isPartialUpdateProposal(PriceRule targetRule, Set<String> presentKeys) {
+        if (targetRule.getRuleType() == RuleType.BASE) {
+            return !presentKeys.contains("ruleType")
+                    || !presentKeys.contains("name")
+                    || !presentKeys.contains("roomId")
+                    || !presentKeys.contains("basePrice");
+        }
+        return !presentKeys.contains("ruleType")
+                || !presentKeys.contains("name")
+                || !presentKeys.contains("adjustType")
+                || !presentKeys.contains("adjustValue");
+    }
+
+    /**
      * Xác định roomId hiệu lực của yêu cầu:
      * - Với DEACTIVATE: lấy theo quy tắc gốc (vì proposed_rule có thể chỉ chứa {"action":"DEACTIVATE"}).
-     * - Với BASE: ưu tiên proposed_rule.roomId, fallback sang targetRule.roomId nếu thiếu.
-     * - Với ADJUSTMENT (CREATE/UPDATE): lấy đúng proposed_rule.roomId (null = áp dụng toàn cơ sở).
+     * - Với BASE: ưu tiên effectiveProposed.roomId, fallback sang targetRule.roomId nếu thiếu.
+     * - Với ADJUSTMENT (CREATE/UPDATE): lấy theo effectiveProposed.roomId (null = áp dụng toàn cơ sở).
      */
-    private Long resolveEffectiveRoomId(PriceRuleChangeRequest row, ParsedProposal parsed, PriceRule targetRule) {
+    private Long resolveEffectiveRoomId(
+            PriceRuleChangeRequest row,
+            ParsedProposal parsed,
+            ProposedRuleDto effectiveProposed,
+            PriceRule targetRule
+    ) {
         if (row.getRequestType() == RequestType.DEACTIVATE) {
             return targetRule != null ? targetRule.getRoomId() : (parsed != null ? parsed.roomId() : null);
         }
-        Long proposedRoomId = parsed != null ? parsed.roomId() : null;
-        RuleType effectiveType = parsed != null && parsed.dto() != null && parsed.dto().getRuleType() != null
-                ? parsed.dto().getRuleType()
+        Long proposedRoomId = effectiveProposed != null
+                ? effectiveProposed.getRoomId()
+                : (parsed != null ? parsed.roomId() : null);
+        RuleType effectiveType = effectiveProposed != null && effectiveProposed.getRuleType() != null
+                ? effectiveProposed.getRuleType()
                 : (targetRule != null ? targetRule.getRuleType() : null);
         if (effectiveType == RuleType.BASE && proposedRoomId == null && targetRule != null) {
             return targetRule.getRoomId();
@@ -808,7 +886,7 @@ public class DirectorPriceRuleChangeRequestService {
     }
 
     /**
-     * Tính thông tin đối chiếu giá Trước → Sau và % chênh lệch cho các yêu cầu đang PENDING_APPROVAL,
+     * Tính thông tin đối chiếu giá Trước → Sau cho các yêu cầu đang PENDING_APPROVAL,
      * bao phủ cả 3 loại thao tác (CREATE, UPDATE, DEACTIVATE) và 2 loại quy tắc (BASE, ADJUSTMENT).
      */
     private PriceComparisonSummary buildPriceComparison(
@@ -839,12 +917,9 @@ public class DirectorPriceRuleChangeRequestService {
                         referenceCurrentRule.getAdjustValue()
                 );
                 if (currentNightly != null) {
-                    long delta = roomBasePrice - currentNightly;
                     return new PriceComparisonSummary(
                             currentNightly,
                             roomBasePrice,
-                            delta,
-                            computeDeltaPercent(currentNightly, roomBasePrice),
                             null,
                             null,
                             false,
@@ -855,8 +930,6 @@ public class DirectorPriceRuleChangeRequestService {
             if (referenceCurrentRule.getAdjustType() == AdjustType.FIXED_PRICE) {
                 return new PriceComparisonSummary(
                         referenceCurrentRule.getAdjustValue(),
-                        null,
-                        null,
                         null,
                         scopeSummary != null ? scopeSummary.minBasePrice() : null,
                         scopeSummary != null ? scopeSummary.maxBasePrice() : null,
@@ -876,13 +949,6 @@ public class DirectorPriceRuleChangeRequestService {
             // Giá cơ bản hiện hành (VNĐ) và giá cơ bản đề xuất mới (VNĐ)
             Long currentAmount = referenceCurrentRule != null ? referenceCurrentRule.getBasePrice() : null;
             Long proposedAmount = proposed.getBasePrice();
-            // Chênh lệch tuyệt đối (VNĐ) và tỷ lệ phần trăm (%) so với giá hiện hành
-            Long deltaAmount = (currentAmount != null && proposedAmount != null)
-                    ? proposedAmount - currentAmount
-                    : null;
-            Double deltaPercent = (currentAmount != null && proposedAmount != null)
-                    ? computeDeltaPercent(currentAmount, proposedAmount)
-                    : null;
             // true nếu là CREATE BASE nhưng phòng đã có giá BASE ACTIVE (duyệt sẽ tự thay thế)
             boolean replacesActiveBase = row.getRequestType() == RequestType.CREATE && referenceCurrentRule != null;
             // Danh sách các trường thực sự thay đổi giữa quy tắc gốc và đề xuất (với UPDATE)
@@ -892,8 +958,6 @@ public class DirectorPriceRuleChangeRequestService {
             return new PriceComparisonSummary(
                     currentAmount,
                     proposedAmount,
-                    deltaAmount,
-                    deltaPercent,
                     null,
                     null,
                     replacesActiveBase,
@@ -914,13 +978,9 @@ public class DirectorPriceRuleChangeRequestService {
                 if (roomBasePrice != null) {
                     // Quy đổi ra giá đêm thực tế sau khi áp dụng quy tắc mới lên giá cơ bản của phòng
                     Long proposedNightly = calculateAdjustedPrice(roomBasePrice, proposed.getAdjustType(), proposed.getAdjustValue());
-                    Long deltaAmount = proposedNightly != null ? proposedNightly - roomBasePrice : null;
-                    Double deltaPercent = proposedNightly != null ? computeDeltaPercent(roomBasePrice, proposedNightly) : null;
                     return new PriceComparisonSummary(
                             roomBasePrice,
                             proposedNightly,
-                            deltaAmount,
-                            deltaPercent,
                             null,
                             null,
                             false,
@@ -928,20 +988,14 @@ public class DirectorPriceRuleChangeRequestService {
                     );
                 }
                 Long proposedFixed = proposed.getAdjustType() == AdjustType.FIXED_PRICE ? proposed.getAdjustValue() : null;
-                Double deltaPct = proposed.getAdjustType() == AdjustType.PERCENT && proposed.getAdjustValue() != null
-                        ? proposed.getAdjustValue().doubleValue()
-                        : null;
-                return new PriceComparisonSummary(null, proposedFixed, null, deltaPct, null, null, false, List.of());
+                return new PriceComparisonSummary(null, proposedFixed, null, null, false, List.of());
             }
 
             // Toàn cơ sở: ước tính khoảng giá bán sau duyệt (min–max) từ dải giá cơ bản của cơ sở
             Long projectedMin = projectScopePrice(scopeSummary != null ? scopeSummary.minBasePrice() : null, proposed);
             Long projectedMax = projectScopePrice(scopeSummary != null ? scopeSummary.maxBasePrice() : null, proposed);
             Long proposedFixed = proposed.getAdjustType() == AdjustType.FIXED_PRICE ? proposed.getAdjustValue() : null;
-            Double deltaPct = proposed.getAdjustType() == AdjustType.PERCENT && proposed.getAdjustValue() != null
-                    ? proposed.getAdjustValue().doubleValue()
-                    : null;
-            return new PriceComparisonSummary(null, proposedFixed, null, deltaPct, projectedMin, projectedMax, false, List.of());
+            return new PriceComparisonSummary(null, proposedFixed, projectedMin, projectedMax, false, List.of());
         }
 
         // 3b. Cập nhật giá điều chỉnh cho 1 phòng cụ thể (UPDATE ADJUSTMENT theo phòng)
@@ -962,17 +1016,9 @@ public class DirectorPriceRuleChangeRequestService {
                     proposedNightly = proposed.getAdjustValue();
                 }
             }
-            Long deltaAmount = (currentNightly != null && proposedNightly != null)
-                    ? proposedNightly - currentNightly
-                    : null;
-            Double deltaPercent = (currentNightly != null && proposedNightly != null)
-                    ? computeDeltaPercent(currentNightly, proposedNightly)
-                    : computePercentToPercentEffectiveDelta(targetRule, proposed);
             return new PriceComparisonSummary(
                     currentNightly,
                     proposedNightly,
-                    deltaAmount,
-                    deltaPercent,
                     null,
                     null,
                     false,
@@ -983,35 +1029,16 @@ public class DirectorPriceRuleChangeRequestService {
         // 3c. Cập nhật giá điều chỉnh toàn cơ sở (UPDATE ADJUSTMENT toàn cơ sở)
         Long projectedMin = projectScopePrice(scopeSummary != null ? scopeSummary.minBasePrice() : null, proposed);
         Long projectedMax = projectScopePrice(scopeSummary != null ? scopeSummary.maxBasePrice() : null, proposed);
-        Long currentAmount = null;
-        Long proposedAmount = null;
-        Long deltaAmount = null;
-        Double deltaPercent = null;
-
-        if (targetRule != null
-                && targetRule.getAdjustType() == AdjustType.FIXED_PRICE
-                && proposed.getAdjustType() == AdjustType.FIXED_PRICE
-                && targetRule.getAdjustValue() != null
-                && proposed.getAdjustValue() != null) {
-            currentAmount = targetRule.getAdjustValue();
-            proposedAmount = proposed.getAdjustValue();
-            deltaAmount = proposedAmount - currentAmount;
-            deltaPercent = computeDeltaPercent(currentAmount, proposedAmount);
-        } else {
-            if (proposed.getAdjustType() == AdjustType.FIXED_PRICE) {
-                proposedAmount = proposed.getAdjustValue();
-            }
-            if (targetRule != null && targetRule.getAdjustType() == AdjustType.FIXED_PRICE) {
-                currentAmount = targetRule.getAdjustValue();
-            }
-            deltaPercent = computePercentToPercentEffectiveDelta(targetRule, proposed);
-        }
+        Long currentAmount = targetRule != null && targetRule.getAdjustType() == AdjustType.FIXED_PRICE
+                ? targetRule.getAdjustValue()
+                : null;
+        Long proposedAmount = proposed.getAdjustType() == AdjustType.FIXED_PRICE
+                ? proposed.getAdjustValue()
+                : null;
 
         return new PriceComparisonSummary(
                 currentAmount,
                 proposedAmount,
-                deltaAmount,
-                deltaPercent,
                 projectedMin,
                 projectedMax,
                 false,
@@ -1083,36 +1110,6 @@ public class DirectorPriceRuleChangeRequestService {
         return calculateAdjustedPrice(scopeBasePrice, proposed.getAdjustType(), proposed.getAdjustValue());
     }
 
-    /**
-     * Tính % biến động giá bán thực tế khi cập nhật từ quy tắc PERCENT cũ sang PERCENT mới
-     * (VD: +10% → +25% tương ứng hệ số 110 → 125, tức giá bán thực tế tăng +13.6%).
-     */
-    private Double computePercentToPercentEffectiveDelta(PriceRule targetRule, ProposedRuleDto proposed) {
-        if (targetRule == null
-                || proposed == null
-                || targetRule.getAdjustType() != AdjustType.PERCENT
-                || proposed.getAdjustType() != AdjustType.PERCENT
-                || targetRule.getAdjustValue() == null
-                || proposed.getAdjustValue() == null) {
-            return null;
-        }
-        // Hệ số phần trăm thực tế so với giá gốc (100% + mức điều chỉnh)
-        long oldMultiplier = 100L + targetRule.getAdjustValue();
-        long newMultiplier = 100L + proposed.getAdjustValue();
-        return computeDeltaPercent(oldMultiplier, newMultiplier);
-    }
-
-    /** Tính phần trăm chênh lệch ((after - before) / before * 100), làm tròn 1 chữ số thập phân. */
-    private Double computeDeltaPercent(long before, long after) {
-        if (before <= 0) {
-            return null;
-        }
-        return BigDecimal.valueOf(after - before)
-                .multiply(BigDecimal.valueOf(100))
-                .divide(BigDecimal.valueOf(before), 1, RoundingMode.HALF_UP)
-                .doubleValue();
-    }
-
     /** Tách chuỗi thứ trong tuần dạng CSV từ DB (VD: "FRI,SAT") thành danh sách viết hoa. */
     private List<String> parseWeekdaysCsv(String csv) {
         if (csv == null || csv.isBlank()) {
@@ -1148,17 +1145,19 @@ public class DirectorPriceRuleChangeRequestService {
 
     /**
      * Đọc cột JSON proposed_rule sang ProposedRuleDto để tự động chuẩn hóa LocalDate
-     * (kể cả khi dữ liệu cũ trong DB lưu dạng mảng [yyyy, MM, dd]) về chuỗi ISO YYYY-MM-DD.
+     * (kể cả khi dữ liệu cũ trong DB lưu dạng mảng [yyyy, MM, dd]) về chuỗi ISO YYYY-MM-DD,
+     * đồng thời lưu tập khóa hiện diện trong JSON gốc (presentKeys) để phân biệt partial UPDATE.
      * Nếu gặp dữ liệu JSON không đúng cấu trúc DTO thì fallback sang Object để tránh làm hỏng cả trang.
      */
     private ParsedProposal parseProposalSafely(PriceRuleChangeRequest row) {
         String rawJson = row.getProposedRule();
         if (rawJson == null || rawJson.isBlank()) {
-            return new ParsedProposal(null, null, null);
+            return new ParsedProposal(null, null, null, Set.of());
         }
+        Set<String> presentKeys = extractTopLevelJsonKeys(rawJson);
         try {
             ProposedRuleDto dto = objectMapper.readValue(rawJson, ProposedRuleDto.class);
-            return new ParsedProposal(dto.getRoomId(), dto, dto);
+            return new ParsedProposal(dto.getRoomId(), dto, dto, presentKeys);
         } catch (JsonProcessingException dtoException) {
             log.warn("Không thể ánh xạ proposed_rule của yêu cầu giá id={} sang ProposedRuleDto, dùng fallback JSON: {}",
                     row.getId(), dtoException.getMessage());
@@ -1168,11 +1167,26 @@ public class DirectorPriceRuleChangeRequestService {
                 if (fallback instanceof Map<?, ?> map && map.get("roomId") instanceof Number num) {
                     extractedRoomId = num.longValue();
                 }
-                return new ParsedProposal(extractedRoomId, null, fallback);
+                return new ParsedProposal(extractedRoomId, null, fallback, presentKeys);
             } catch (JsonProcessingException rawException) {
                 log.error("Dữ liệu JSON proposed_rule bị hỏng ở yêu cầu giá id={}", row.getId(), rawException);
-                return new ParsedProposal(null, null, null);
+                return new ParsedProposal(null, null, null, Set.of());
             }
+        }
+    }
+
+    /** Trích xuất tập tên key cấp 1 có mặt trong chuỗi JSON object proposed_rule. */
+    private Set<String> extractTopLevelJsonKeys(String rawJson) {
+        try {
+            JsonNode tree = objectMapper.readTree(rawJson);
+            if (tree == null || !tree.isObject()) {
+                return Set.of();
+            }
+            Set<String> keys = new HashSet<>();
+            tree.fieldNames().forEachRemaining(keys::add);
+            return keys;
+        } catch (JsonProcessingException ignored) {
+            return Set.of();
         }
     }
 
@@ -1243,6 +1257,7 @@ public class DirectorPriceRuleChangeRequestService {
      * - roomId: ID phòng trích được từ JSON (null nếu toàn cơ sở hoặc không có)
      * - dto: đối tượng ProposedRuleDto đã ép kiểu chuẩn (null nếu phải dùng fallback)
      * - payload: dữ liệu trả thẳng ra field proposedRule trong response JSON
+     * - presentKeys: tập các key thực sự xuất hiện trong JSON gốc (phục vụ nhận diện partial UPDATE)
      */
-    private record ParsedProposal(Long roomId, ProposedRuleDto dto, Object payload) {}
+    private record ParsedProposal(Long roomId, ProposedRuleDto dto, Object payload, Set<String> presentKeys) {}
 }

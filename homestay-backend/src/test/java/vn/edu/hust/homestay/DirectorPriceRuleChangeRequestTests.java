@@ -430,7 +430,7 @@ class DirectorPriceRuleChangeRequestTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data", hasSize(5)))
 
-                // [0] normalUpdate: 800k -> 1.000k (+25%), không rủi ro
+                // [0] normalUpdate: 800k -> 1.000k
                 .andExpect(jsonPath("$.data[0].id", is(normalUpdate.getId().intValue())))
                 .andExpect(jsonPath("$.data[0].roomSummary.name", is(room1.getName())))
                 .andExpect(jsonPath("$.data[0].roomSummary.maxGuests", is(2)))
@@ -439,22 +439,22 @@ class DirectorPriceRuleChangeRequestTests {
                 .andExpect(jsonPath("$.data[0].currentRule.basePrice", is(800000)))
                 .andExpect(jsonPath("$.data[0].priceComparison.currentAmount", is(800000)))
                 .andExpect(jsonPath("$.data[0].priceComparison.proposedAmount", is(1000000)))
-                .andExpect(jsonPath("$.data[0].priceComparison.deltaAmount", is(200000)))
-                .andExpect(jsonPath("$.data[0].priceComparison.deltaPercent", is(25.0)))
+                .andExpect(jsonPath("$.data[0].priceComparison.deltaAmount").doesNotExist())
+                .andExpect(jsonPath("$.data[0].priceComparison.deltaPercent").doesNotExist())
                 .andExpect(jsonPath("$.data[0].priceComparison.changedFields", contains("basePrice")))
                 .andExpect(jsonPath("$.data[0].riskAlerts").doesNotExist())
 
-                // [1] riskyLockedUpdate: +50% + LOCKED room
+                // [1] riskyLockedUpdate: 800k -> 1.200k + LOCKED room
                 .andExpect(jsonPath("$.data[1].id", is(riskyLockedUpdate.getId().intValue())))
                 .andExpect(jsonPath("$.data[1].roomSummary.status", is("LOCKED")))
                 .andExpect(jsonPath("$.data[1].roomSummary.maxGuests", is(4)))
-                .andExpect(jsonPath("$.data[1].priceComparison.deltaPercent", is(50.0)))
+                .andExpect(jsonPath("$.data[1].priceComparison.currentAmount", is(800000)))
+                .andExpect(jsonPath("$.data[1].priceComparison.proposedAmount", is(1200000)))
 
-                // [2] overlapCreate: +62.5% từ BASE 800k + trùng ưu tiên 10
+                // [2] overlapCreate: FIXED_PRICE 1.300k từ BASE 800k
                 .andExpect(jsonPath("$.data[2].id", is(overlapCreate.getId().intValue())))
                 .andExpect(jsonPath("$.data[2].priceComparison.currentAmount", is(800000)))
                 .andExpect(jsonPath("$.data[2].priceComparison.proposedAmount", is(1300000)))
-                .andExpect(jsonPath("$.data[2].priceComparison.deltaPercent", is(62.5)))
 
                 // [3] scopeCreate: toàn cơ sở HS2 (chỉ tính phòng ACTIVE 600k..1.000k → dự kiến 720k..1.200k)
                 .andExpect(jsonPath("$.data[3].id", is(scopeCreate.getId().intValue())))
@@ -463,7 +463,6 @@ class DirectorPriceRuleChangeRequestTests {
                 .andExpect(jsonPath("$.data[3].homestayScopeSummary.totalRoomCount", is(3)))
                 .andExpect(jsonPath("$.data[3].homestayScopeSummary.minBasePrice", is(600000)))
                 .andExpect(jsonPath("$.data[3].homestayScopeSummary.maxBasePrice", is(1000000)))
-                .andExpect(jsonPath("$.data[3].priceComparison.deltaPercent", is(20.0)))
                 .andExpect(jsonPath("$.data[3].priceComparison.projectedMinPrice", is(720000)))
                 .andExpect(jsonPath("$.data[3].priceComparison.projectedMaxPrice", is(1200000)))
 
@@ -611,8 +610,8 @@ class DirectorPriceRuleChangeRequestTests {
                 .andExpect(jsonPath("$.data.currentRule.basePrice", is(800000)))
                 .andExpect(jsonPath("$.data.priceComparison.currentAmount", is(800000)))
                 .andExpect(jsonPath("$.data.priceComparison.proposedAmount", is(1000000)))
-                .andExpect(jsonPath("$.data.priceComparison.deltaAmount", is(200000)))
-                .andExpect(jsonPath("$.data.priceComparison.deltaPercent", is(25.0)))
+                .andExpect(jsonPath("$.data.priceComparison.deltaAmount").doesNotExist())
+                .andExpect(jsonPath("$.data.priceComparison.deltaPercent").doesNotExist())
                 // Hồ sơ phòng + ảnh + tiện nghi + benchmark
                 .andExpect(jsonPath("$.data.roomDetail.id", is(room1.getId().intValue())))
                 .andExpect(jsonPath("$.data.roomDetail.description", is("Phòng view núi có ban công rộng")))
@@ -717,8 +716,7 @@ class DirectorPriceRuleChangeRequestTests {
                 .andExpect(jsonPath("$.data.proposedRule.startDate", is("2048-06-05")))
                 .andExpect(jsonPath("$.data.proposedRule.endDate", is("2048-06-15")))
                 .andExpect(jsonPath("$.data.priceComparison.currentAmount", is(800000)))
-                .andExpect(jsonPath("$.data.priceComparison.proposedAmount", is(1200000)))
-                .andExpect(jsonPath("$.data.priceComparison.deltaPercent", is(50.0)));
+                .andExpect(jsonPath("$.data.priceComparison.proposedAmount", is(1200000)));
 
         // 3. Yêu cầu đã REJECTED: giữ thông tin duyệt & hồ sơ phòng, KHÔNG dựng priceComparison giả
         PriceRuleChangeRequest rejectedReq = createChangeRequest(
@@ -771,6 +769,78 @@ class DirectorPriceRuleChangeRequestTests {
                             .header("Authorization", "Bearer " + forbiddenToken))
                     .andExpect(status().isForbidden());
         }
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-01 & 02: xử lý chuẩn bản ghi UPDATE dạng partial JSON (chỉ lưu adjustValue & priority như dữ liệu mẫu)")
+    void handlesPartialUpdateProposalWithoutFalseChangedFields() throws Exception {
+        // Tạo 2 phòng ACTIVE (800k và 1.500k) và quy tắc toàn cơ sở "Cuối tuần" +20% (FRI, SAT)
+        RoomType hs2Type = new RoomType();
+        hs2Type.setHomestayId(homestay2.getId());
+        hs2Type.setName("Deluxe HS2");
+        hs2Type = roomTypeRepository.saveAndFlush(hs2Type);
+        Room r1 = createRoom(homestay2.getId(), hs2Type.getId(), "P101", (byte) 2, RoomStatus.ACTIVE);
+        Room r2 = createRoom(homestay2.getId(), hs2Type.getId(), "P102", (byte) 4, RoomStatus.ACTIVE);
+        createBaseRule(homestay2.getId(), r1.getId(), "BASE P101", 800_000L);
+        createBaseRule(homestay2.getId(), r2.getId(), "BASE P102", 1_500_000L);
+
+        PriceRule weekendRule = new PriceRule();
+        weekendRule.setHomestayId(homestay2.getId());
+        weekendRule.setRoomId(null);
+        weekendRule.setRuleType(RuleType.ADJUSTMENT);
+        weekendRule.setName("Cuối tuần");
+        weekendRule.setAdjustType(AdjustType.PERCENT);
+        weekendRule.setAdjustValue(20L);
+        weekendRule.setWeekdays("FRI,SAT");
+        weekendRule.setPriority((short) 10);
+        weekendRule.setStatus(PriceRule.Status.ACTIVE);
+        weekendRule.setCreatedAt(Instant.now());
+        weekendRule.setUpdatedAt(Instant.now());
+        weekendRule = priceRuleRepository.saveAndFlush(weekendRule);
+
+        // Bản ghi UPDATE chỉ chứa đúng 2 trường partial: {"adjustValue": 25, "priority": 10}
+        PriceRuleChangeRequest partialUpdate = createChangeRequest(
+                homestay2.getId(),
+                weekendRule.getId(),
+                RequestType.UPDATE,
+                """
+                {
+                  "adjustValue": 25,
+                  "priority": 10
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-07-10T08:00:00Z"),
+                null, null, null
+        );
+
+        // API-DIR-PRICE-01: chỉ báo thay đổi đúng "adjustValue" và dự kiến 1.000k–1.875k (không trả deltaAmount/deltaPercent)
+        mockMvc.perform(get("/api/v1/director/price-rule-change-requests")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", homestay2.getId().toString())
+                        .param("fromDate", "2048-07-10")
+                        .param("toDate", "2048-07-10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].id", is(partialUpdate.getId().intValue())))
+                .andExpect(jsonPath("$.data[0].currentRule.name", is("Cuối tuần")))
+                .andExpect(jsonPath("$.data[0].priceComparison.deltaAmount").doesNotExist())
+                .andExpect(jsonPath("$.data[0].priceComparison.deltaPercent").doesNotExist())
+                .andExpect(jsonPath("$.data[0].priceComparison.projectedMinPrice", is(1000000)))
+                .andExpect(jsonPath("$.data[0].priceComparison.projectedMaxPrice", is(1875000)))
+                .andExpect(jsonPath("$.data[0].priceComparison.changedFields", contains("adjustValue")));
+
+        // API-DIR-PRICE-02: affectedRooms cũng tính đúng projectedPrice (1.000k và 1.875k)
+        mockMvc.perform(get("/api/v1/director/price-rule-change-requests/{id}", partialUpdate.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.priceComparison.deltaAmount").doesNotExist())
+                .andExpect(jsonPath("$.data.priceComparison.deltaPercent").doesNotExist())
+                .andExpect(jsonPath("$.data.priceComparison.changedFields", contains("adjustValue")))
+                .andExpect(jsonPath("$.data.homestayScopeDetail.affectedRooms", hasSize(2)))
+                .andExpect(jsonPath("$.data.homestayScopeDetail.affectedRooms[0].projectedPrice", is(1000000)))
+                .andExpect(jsonPath("$.data.homestayScopeDetail.affectedRooms[1].projectedPrice", is(1875000)));
     }
 
     private Homestay createHomestay(String name, String province, String address, String hotline) {

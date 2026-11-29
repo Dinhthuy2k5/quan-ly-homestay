@@ -86,16 +86,16 @@ class ManagerServiceTests {
         homestay1Id = manager1.getHomestayId();
         homestay2Id = manager2.getHomestayId();
 
-        unassignedMgr = userRepository.findByEmail("manager.sapa@homestay.vn").orElseGet(() ->
-                userRepository.save(User.builder()
-                        .email("manager.sapa@homestay.vn")
-                        .fullName("Quản lý Sa Pa")
-                        .phone("0911000005")
-                        .passwordHash("$2a$10$dummyHash12345678901234567890")
-                        .role(Role.MANAGER)
-                        .status(UserStatus.ACTIVE)
-                        .homestayId(null)
-                        .build()));
+        // Luôn tạo Manager mới với homestayId = null trong transaction để không phụ thuộc trạng thái gán cơ sở trong DB
+        unassignedMgr = userRepository.saveAndFlush(User.builder()
+                .email("unassigned-mgr-svc-" + UUID.randomUUID() + "@homestay.test")
+                .fullName("Quản lý chưa phân công")
+                .phone("0911000005")
+                .passwordHash("$2a$10$dummyHash12345678901234567890")
+                .role(Role.MANAGER)
+                .status(UserStatus.ACTIVE)
+                .homestayId(null)
+                .build());
         tokenUnassigned = jwtService.generateAccessToken(unassignedMgr);
 
         customer = userRepository.findByEmail("an.nguyen@example.com").orElseGet(() ->

@@ -22,12 +22,16 @@ import vn.edu.hust.homestay.pricing.dto.ProposedRuleDto;
 import vn.edu.hust.homestay.pricing.entity.PriceRule;
 import vn.edu.hust.homestay.pricing.entity.PriceRule.AdjustType;
 import vn.edu.hust.homestay.pricing.entity.PriceRule.RuleType;
+import vn.edu.hust.homestay.pricing.entity.PriceRuleChangeRequest;
 import vn.edu.hust.homestay.pricing.entity.PriceRuleChangeRequest.RequestType;
+import vn.edu.hust.homestay.pricing.entity.PriceRuleChangeRequest.Status;
+import vn.edu.hust.homestay.pricing.repository.PriceRuleChangeRequestRepository;
 import vn.edu.hust.homestay.pricing.repository.PriceRuleRepository;
 import vn.edu.hust.homestay.room.entity.Room;
 import vn.edu.hust.homestay.room.entity.Room.RoomStatus;
 import vn.edu.hust.homestay.room.repository.RoomRepository;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -57,6 +61,9 @@ class ManagerPriceRuleChangeRequestTests {
 
     @Autowired
     private PriceRuleRepository priceRuleRepository;
+
+    @Autowired
+    private PriceRuleChangeRequestRepository changeRequestRepository;
 
     @Autowired
     private JwtService jwtService;
@@ -168,19 +175,13 @@ class ManagerPriceRuleChangeRequestTests {
     @Test
     @DisplayName("API-PRICE-03: Manager gửi yêu cầu UPDATE quy tắc giá của homestay mình thành công (201)")
     void testUpdateChangeRequest_Success() throws Exception {
-        // Tìm 1 quy tắc giá ADJUSTMENT thuộc homestay 1 chưa có yêu cầu pending
-        PriceRule targetRule = priceRuleRepository.findAll().stream()
-                .filter(r -> r.getHomestayId().equals(homestay1Id)
-                        && r.getStatus() == PriceRule.Status.ACTIVE
-                        && r.getRuleType() == RuleType.ADJUSTMENT
-                        && r.getId() != 4L && r.getId() != 13L)
-                .findFirst()
-                .orElseThrow();
+        // Tạo quy tắc giá ADJUSTMENT mới trong transaction để không đụng các yêu cầu PENDING đang có trong DB
+        PriceRule targetRule = createActiveAdjustmentRule(homestay1Id, "Phụ thu test UPDATE " + UUID.randomUUID());
 
         ProposedRuleDto proposed = ProposedRuleDto.builder()
                 .ruleType(targetRule.getRuleType())
                 .name("Cập nhật " + targetRule.getName())
-                .adjustType(targetRule.getAdjustType() != null ? targetRule.getAdjustType() : AdjustType.PERCENT)
+                .adjustType(targetRule.getAdjustType())
                 .adjustValue(15L)
                 .priority((short) 12)
                 .build();
@@ -205,14 +206,8 @@ class ManagerPriceRuleChangeRequestTests {
     @Test
     @DisplayName("API-PRICE-03: Manager gửi yêu cầu DEACTIVATE quy tắc phụ thu thành công (201)")
     void testDeactivateChangeRequest_Success() throws Exception {
-        PriceRule targetRule = priceRuleRepository.findAll().stream()
-                .filter(r -> r.getHomestayId().equals(homestay1Id)
-                        && r.getStatus() == PriceRule.Status.ACTIVE
-                        && r.getRuleType() == RuleType.ADJUSTMENT
-                        && r.getId() != 4L && r.getId() != 13L)
-                .skip(1)
-                .findFirst()
-                .orElseThrow();
+        // Tạo quy tắc giá ADJUSTMENT mới trong transaction để không phụ thuộc dữ liệu seed/live trong DB
+        PriceRule targetRule = createActiveAdjustmentRule(homestay1Id, "Phụ thu test DEACTIVATE " + UUID.randomUUID());
 
         CreatePriceRuleChangeRequest request = CreatePriceRuleChangeRequest.builder()
                 .requestType(RequestType.DEACTIVATE)
@@ -234,14 +229,27 @@ class ManagerPriceRuleChangeRequestTests {
     @Test
     @DisplayName("API-PRICE-03: Thất bại khi gửi đề xuất thay đổi cho quy tắc đang có yêu cầu PENDING (409)")
     void testChangeRequest_Conflict_WhenAlreadyPending() throws Exception {
-        // Quy tắc id 4 trong DB đã có yêu cầu PENDING_APPROVAL
+        // Tạo quy tắc + yêu cầu PENDING_APPROVAL riêng trong transaction để test độc lập với DB
+        PriceRule targetRule = createActiveAdjustmentRule(homestay1Id, "Phụ thu test CONFLICT " + UUID.randomUUID());
+        PriceRuleChangeRequest pending = new PriceRuleChangeRequest();
+        pending.setHomestayId(homestay1Id);
+        pending.setTargetRuleId(targetRule.getId());
+        pending.setRequestType(RequestType.UPDATE);
+        pending.setProposedRule("{\"adjustValue\": 25, \"priority\": 10}");
+        pending.setStatus(Status.PENDING_APPROVAL);
+        pending.setRequestedBy(manager1.getId());
+        pending.setRequestedAt(Instant.now());
+        changeRequestRepository.saveAndFlush(pending);
+
         CreatePriceRuleChangeRequest request = CreatePriceRuleChangeRequest.builder()
                 .requestType(RequestType.UPDATE)
-                .targetRuleId(4L)
+                .targetRuleId(targetRule.getId())
                 .proposedRule(ProposedRuleDto.builder()
-                        .ruleType(RuleType.BASE)
-                        .roomId(room1Id)
-                        .basePrice(1400000L)
+                        .ruleType(RuleType.ADJUSTMENT)
+                        .name("Cập nhật trùng pending")
+                        .adjustType(AdjustType.PERCENT)
+                        .adjustValue(30L)
+                        .priority((short) 15)
                         .build())
                 .build();
 
@@ -301,5 +309,20 @@ class ManagerPriceRuleChangeRequestTests {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code").value("INVALID_PRICE_RULE"));
+    }
+
+    private PriceRule createActiveAdjustmentRule(Long homestayId, String name) {
+        PriceRule rule = new PriceRule();
+        rule.setHomestayId(homestayId);
+        rule.setRoomId(null);
+        rule.setRuleType(RuleType.ADJUSTMENT);
+        rule.setName(name);
+        rule.setAdjustType(AdjustType.PERCENT);
+        rule.setAdjustValue(10L);
+        rule.setPriority((short) 10);
+        rule.setStatus(PriceRule.Status.ACTIVE);
+        rule.setCreatedAt(Instant.now());
+        rule.setUpdatedAt(Instant.now());
+        return priceRuleRepository.saveAndFlush(rule);
     }
 }

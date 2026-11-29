@@ -29,32 +29,17 @@ import {
   PRICE_RULE_TYPE_META,
   formatPriceRuleValue,
   formatWeekdaysShort,
+  resolveEffectiveProposedRule,
 } from '../../../lib/pricing';
 import { ROOM_STATUS } from '../../../lib/status';
 
 const NUM_FORMAT = new Intl.NumberFormat('vi-VN');
-const PERCENT_FORMAT = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
 
 const ROOM_STATUS_BADGE_CLASS = {
   ACTIVE: 'border-emerald-200 bg-emerald-50 text-emerald-800',
   LOCKED: 'border-amber-200 bg-amber-50 text-amber-800',
   INACTIVE: 'border-rose-200 bg-rose-50 text-rose-800',
 };
-
-function formatSignedPercent(value) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return '';
-  const num = Number(value);
-  const sign = num > 0 ? '+' : '';
-  return `${sign}${PERCENT_FORMAT.format(num)}%`;
-}
-
-function formatSignedVnd(amount) {
-  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return '';
-  const num = Math.round(Number(amount));
-  if (num === 0) return '0 ₫';
-  const sign = num > 0 ? '+' : '-';
-  return `${sign}${formatVnd(Math.abs(num))}`;
-}
 
 function formatDateRangeText(startDate, endDate) {
   if (!startDate && !endDate) return 'Không giới hạn ngày';
@@ -71,19 +56,6 @@ function formatPriceRangeText(minPrice, maxPrice) {
   return formatVnd(minPrice ?? maxPrice);
 }
 
-function getDeltaBadgeClass(deltaPercent) {
-  if (deltaPercent === null || deltaPercent === undefined || Number.isNaN(Number(deltaPercent))) {
-    return 'border-gray-200 bg-gray-100 text-gray-700';
-  }
-  const num = Number(deltaPercent);
-  const abs = Math.abs(num);
-  if (abs >= 50) return 'border-rose-200 bg-rose-50 text-rose-800';
-  if (abs >= 30) return 'border-amber-200 bg-amber-50 text-amber-800';
-  if (num > 0) return 'border-emerald-200 bg-emerald-50 text-emerald-800';
-  if (num < 0) return 'border-sky-200 bg-sky-50 text-sky-800';
-  return 'border-gray-200 bg-gray-100 text-gray-700';
-}
-
 function formatScopeLabel(rule, fallbackRoomName) {
   if (!rule) return '—';
   if (rule.roomId == null) return 'Toàn cơ sở';
@@ -96,7 +68,7 @@ function formatScopeLabel(rule, fallbackRoomName) {
  */
 function buildDiffRows(detail) {
   const current = detail.currentRule;
-  const proposed = detail.proposedRule && typeof detail.proposedRule === 'object' ? detail.proposedRule : null;
+  const proposed = resolveEffectiveProposedRule(detail);
   const effectiveRuleType = proposed?.ruleType || current?.ruleType;
   const isBase = effectiveRuleType === 'BASE';
   const changedSet = new Set(detail.priceComparison?.changedFields || []);
@@ -503,19 +475,30 @@ export function PriceRequestDetailDrawer({ requestId, onClose }) {
                   )}
                 </div>
 
-                {/* Banner nổi bật mức chênh lệch giá (chỉ khi PENDING_APPROVAL có dữ liệu so sánh) */}
+                {/* Banner đối chiếu giá Trước → Sau (chỉ khi PENDING_APPROVAL có dữ liệu so sánh) */}
                 {cmp && (cmp.currentAmount != null || cmp.proposedAmount != null || cmp.projectedMinPrice != null) && (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 px-4 py-3 tabular-nums">
                     {cmp.currentAmount != null && cmp.proposedAmount != null ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-[var(--color-muted)] line-through">
-                          {formatVnd(cmp.currentAmount)}
-                        </span>
-                        <ArrowRight className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
-                        <span className="text-lg font-extrabold text-[var(--color-primary)]">
-                          {formatVnd(cmp.proposedAmount)} / đêm
-                        </span>
-                      </div>
+                      cmp.currentAmount === cmp.proposedAmount ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-lg font-extrabold text-[var(--color-ink)]">
+                            {formatVnd(cmp.proposedAmount)} / đêm
+                          </span>
+                          <span className="inline-flex rounded-md border border-gray-200 bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-700">
+                            Giữ nguyên giá
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium text-[var(--color-muted)] line-through">
+                            {formatVnd(cmp.currentAmount)}
+                          </span>
+                          <ArrowRight className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
+                          <span className="text-lg font-extrabold text-[var(--color-primary)]">
+                            {formatVnd(cmp.proposedAmount)} / đêm
+                          </span>
+                        </div>
+                      )
                     ) : cmp.projectedMinPrice != null ? (
                       <div className="text-sm">
                         <span className="text-[var(--color-muted)]">Giá bán dự kiến toàn cơ sở: </span>
@@ -530,19 +513,6 @@ export function PriceRequestDetailDrawer({ requestId, onClose }) {
                           {formatVnd(cmp.proposedAmount)} / đêm
                         </strong>
                       </div>
-                    )}
-
-                    {cmp.deltaPercent != null && (
-                      <span
-                        className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-bold ${getDeltaBadgeClass(
-                          cmp.deltaPercent
-                        )}`}
-                      >
-                        {formatSignedPercent(cmp.deltaPercent)}
-                        {cmp.deltaAmount != null && cmp.deltaAmount !== 0
-                          ? ` (${formatSignedVnd(cmp.deltaAmount)})`
-                          : ''}
-                      </span>
                     )}
                   </div>
                 )}

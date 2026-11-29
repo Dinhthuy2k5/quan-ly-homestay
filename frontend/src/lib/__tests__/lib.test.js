@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { formatVnd, formatDate, formatDateTime, nightsBetween, getNextDate } from '../format.js';
 import { getStatusInfo } from '../status.js';
 import { getErrorMessage, ERROR_MESSAGES } from '../errors.js';
+import { resolveEffectiveProposedRule } from '../pricing.js';
 import { validateEmail, validatePhone, validateHotlinePhone, validateBankAccountNumber, validateBankAccountHolder, normalizeBankAccountHolder } from '../validation.js';
 
 test('formatVnd formats money integers correctly to Vietnamese Dong', () => {
@@ -148,4 +149,46 @@ test('normalizeBankAccountHolder removes accents and converts to uppercase', () 
   assert.equal(normalizeBankAccountHolder('Nguyễn Văn A'), 'NGUYEN VAN A');
   assert.equal(normalizeBankAccountHolder('tran thi b'), 'TRAN THI B');
   assert.equal(normalizeBankAccountHolder(''), '');
+});
+
+test('resolveEffectiveProposedRule merges partial UPDATE JSON with currentRule while keeping full UPDATE intact', () => {
+  const currentRule = {
+    id: 13,
+    roomId: null,
+    ruleType: 'ADJUSTMENT',
+    name: 'Cuối tuần',
+    adjustType: 'PERCENT',
+    adjustValue: 20,
+    weekdays: ['FRI', 'SAT'],
+    startDate: null,
+    endDate: null,
+    priority: 10,
+  };
+
+  // Partial UPDATE (như dữ liệu seed chỉ lưu { adjustValue: 25, priority: 10 })
+  const merged = resolveEffectiveProposedRule({
+    requestType: 'UPDATE',
+    currentRule,
+    proposedRule: { adjustValue: 25, priority: 10 },
+  });
+  assert.equal(merged.name, 'Cuối tuần');
+  assert.equal(merged.ruleType, 'ADJUSTMENT');
+  assert.equal(merged.adjustType, 'PERCENT');
+  assert.equal(merged.adjustValue, 25);
+  assert.deepEqual(merged.weekdays, ['FRI', 'SAT']);
+
+  // Full UPDATE (chủ động xóa weekdays về cả tuần)
+  const fullUpdate = resolveEffectiveProposedRule({
+    requestType: 'UPDATE',
+    currentRule,
+    proposedRule: {
+      ruleType: 'ADJUSTMENT',
+      name: 'Cuối tuần mở rộng',
+      adjustType: 'PERCENT',
+      adjustValue: 25,
+      priority: 10,
+    },
+  });
+  assert.equal(fullUpdate.name, 'Cuối tuần mở rộng');
+  assert.equal(fullUpdate.weekdays, undefined);
 });

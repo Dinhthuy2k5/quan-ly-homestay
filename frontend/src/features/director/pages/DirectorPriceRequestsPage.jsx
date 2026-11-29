@@ -28,13 +28,13 @@ import {
   PRICE_RULE_TYPE_META,
   formatAdjustmentValue,
   formatWeekdaysShort,
+  resolveEffectiveProposedRule,
 } from '../../../lib/pricing';
 import { ROOM_STATUS } from '../../../lib/status';
 
 const CARD_CLASS =
   'rounded-2xl border border-[var(--color-border)] bg-white shadow-[var(--shadow-1)]';
 const NUM_FORMAT = new Intl.NumberFormat('vi-VN');
-const PERCENT_FORMAT = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
 const PAGE_SIZE = 15;
 
 const STATUS_TABS = [
@@ -58,21 +58,6 @@ const CHANGED_FIELD_LABELS = {
   priority: 'Đổi ưu tiên',
 };
 
-function formatSignedPercent(value) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return '';
-  const num = Number(value);
-  const sign = num > 0 ? '+' : '';
-  return `${sign}${PERCENT_FORMAT.format(num)}%`;
-}
-
-function formatSignedVnd(amount) {
-  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return '';
-  const num = Math.round(Number(amount));
-  if (num === 0) return '0 ₫';
-  const sign = num > 0 ? '+' : '-';
-  return `${sign}${formatVnd(Math.abs(num))}`;
-}
-
 function formatPriceRange(minPrice, maxPrice) {
   if (minPrice == null && maxPrice == null) return '';
   if (minPrice != null && maxPrice != null && minPrice !== maxPrice) {
@@ -81,21 +66,8 @@ function formatPriceRange(minPrice, maxPrice) {
   return formatVnd(minPrice ?? maxPrice);
 }
 
-function getDeltaBadgeClass(deltaPercent) {
-  if (deltaPercent === null || deltaPercent === undefined || Number.isNaN(Number(deltaPercent))) {
-    return 'border-gray-200 bg-gray-100 text-gray-700';
-  }
-  const num = Number(deltaPercent);
-  const abs = Math.abs(num);
-  if (abs >= 50) return 'border-rose-200 bg-rose-50 text-rose-800';
-  if (abs >= 30) return 'border-amber-200 bg-amber-50 text-amber-800';
-  if (num > 0) return 'border-emerald-200 bg-emerald-50 text-emerald-800';
-  if (num < 0) return 'border-sky-200 bg-sky-50 text-sky-800';
-  return 'border-gray-200 bg-gray-100 text-gray-700';
-}
-
 function formatRuleHeadline(request) {
-  const rule = request.proposedRule;
+  const rule = resolveEffectiveProposedRule(request);
   const current = request.currentRule;
   const effectiveType = rule?.ruleType || current?.ruleType;
   const isBase = effectiveType === 'BASE';
@@ -124,13 +96,13 @@ function formatRuleHeadline(request) {
 }
 
 /**
- * Hiển thị khối đối chiếu giá Trước → Sau + % chênh lệch cho các yêu cầu chờ duyệt.
+ * Hiển thị khối đối chiếu giá Trước → Sau cho các yêu cầu chờ duyệt.
  * Với yêu cầu đã xử lý (APPROVED / REJECTED) hiển thị trung thực giá trị đề xuất, không dựng diff giả.
  */
 function PriceComparisonBlock({ request, headline }) {
   const cmp = request.priceComparison;
   const current = request.currentRule;
-  const rule = request.proposedRule || {};
+  const rule = resolveEffectiveProposedRule(request) || {};
 
   // Chưa có so sánh (APPROVED / REJECTED hoặc thiếu dữ liệu): hiển thị đơn giản
   if (!cmp) {
@@ -138,20 +110,6 @@ function PriceComparisonBlock({ request, headline }) {
       <p className="font-semibold text-[var(--color-primary)] tabular-nums">{headline.priceBadge}</p>
     ) : null;
   }
-
-  const deltaPill =
-    cmp.deltaPercent !== null && cmp.deltaPercent !== undefined ? (
-      <span
-        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${getDeltaBadgeClass(
-          cmp.deltaPercent
-        )}`}
-      >
-        {formatSignedPercent(cmp.deltaPercent)}
-        {cmp.deltaAmount !== null && cmp.deltaAmount !== undefined && cmp.deltaAmount !== 0
-          ? ` (${formatSignedVnd(cmp.deltaAmount)})`
-          : ''}
-      </span>
-    ) : null;
 
   const nonPriceChangedTags = Array.isArray(cmp.changedFields)
     ? cmp.changedFields.filter((f) => CHANGED_FIELD_LABELS[f]).map((f) => CHANGED_FIELD_LABELS[f])
@@ -176,7 +134,6 @@ function PriceComparisonBlock({ request, headline }) {
             <span className="text-[var(--color-muted)] line-through">{formatVnd(cmp.currentAmount)}</span>
             <ArrowRight className="h-3 w-3 text-[var(--color-muted)]" aria-hidden="true" />
             <span className="font-bold text-[var(--color-ink)]">{formatVnd(cmp.proposedAmount)} / đêm</span>
-            {deltaPill}
           </div>
         )}
       </div>
@@ -186,7 +143,7 @@ function PriceComparisonBlock({ request, headline }) {
   // 2. BASE (CREATE hoặc UPDATE)
   if (headline.isBase) {
     if (cmp.currentAmount != null && cmp.proposedAmount != null) {
-      const unchangedPrice = cmp.deltaAmount === 0;
+      const unchangedPrice = cmp.currentAmount === cmp.proposedAmount;
       return (
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
@@ -208,7 +165,6 @@ function PriceComparisonBlock({ request, headline }) {
                 <span className="text-sm font-bold text-[var(--color-primary)]">
                   {formatVnd(cmp.proposedAmount)} / đêm
                 </span>
-                {deltaPill}
               </>
             )}
           </div>
@@ -259,7 +215,6 @@ function PriceComparisonBlock({ request, headline }) {
             <span className="font-medium text-[var(--color-muted)] line-through">{currentExpr}</span>
             <ArrowRight className="h-3.5 w-3.5 text-[var(--color-muted)]" aria-hidden="true" />
             <span className="font-bold text-[var(--color-primary)]">{proposedExpr}</span>
-            {cmp.currentAmount == null && deltaPill}
           </>
         ) : (
           <span className="font-semibold text-[var(--color-primary)]">{headline.priceBadge}</span>
@@ -275,13 +230,11 @@ function PriceComparisonBlock({ request, headline }) {
           <span className="text-[var(--color-muted)] line-through">{formatVnd(cmp.currentAmount)}</span>
           <ArrowRight className="h-3 w-3 text-[var(--color-muted)]" aria-hidden="true" />
           <span className="font-bold text-[var(--color-ink)]">{formatVnd(cmp.proposedAmount)} / đêm</span>
-          {deltaPill}
         </div>
       ) : projectedRangeText ? (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
           <span className="text-[var(--color-muted)]">Dự kiến sau phê duyệt:</span>
           <span className="font-bold text-[var(--color-ink)]">{projectedRangeText} / đêm</span>
-          {!hasRuleExprChange && request.requestType === 'UPDATE' && deltaPill}
         </div>
       ) : null}
 
@@ -871,7 +824,7 @@ export function DirectorPriceRequestsPage() {
                   const ruleTypeMeta = headline.isBase
                     ? PRICE_RULE_TYPE_META.BASE
                     : PRICE_RULE_TYPE_META.ADJUSTMENT;
-                  const rule = req.proposedRule || {};
+                  const rule = resolveEffectiveProposedRule(req) || {};
                   const current = req.currentRule || {};
                   const effectiveWeekdays =
                     req.requestType === 'DEACTIVATE' ? current.weekdays : rule.weekdays;

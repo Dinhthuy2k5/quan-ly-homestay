@@ -74,12 +74,10 @@ public record DirectorPriceRuleChangeRequestSummaryResponse(
             PriceRule.Status status
     ) {}
 
-    /** Đối chiếu giá hiện tại → đề xuất và chênh lệch (tính cho các yêu cầu đang PENDING_APPROVAL). */
+    /** Đối chiếu giá hiện tại → đề xuất (tính cho các yêu cầu đang PENDING_APPROVAL). */
     public record PriceComparisonSummary(
             Long currentAmount,
             Long proposedAmount,
-            Long deltaAmount,
-            Double deltaPercent,
             Long projectedMinPrice,
             Long projectedMaxPrice,
             boolean replacesActiveBaseRule,

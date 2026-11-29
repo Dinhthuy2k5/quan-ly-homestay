@@ -1,4 +1,4 @@
-import { formatVnd } from './format';
+import { formatVnd } from './format.js';
 
 /**
  * Từ điển nhãn và hàm định dạng quy tắc giá dùng chung giữa giao diện Quản lý (Manager) và Giám đốc (Director)
@@ -124,4 +124,49 @@ export function formatPriceRuleValue(rule) {
     return rule.basePrice == null ? 'Chưa có giá' : `${formatVnd(rule.basePrice)} / đêm`;
   }
   return formatAdjustmentValue(rule, { withBaseHint: true, withNightSuffix: true });
+}
+
+/**
+ * Hợp nhất proposedRule với currentRule khi yêu cầu UPDATE chỉ lưu dạng partial JSON
+ * (VD: { adjustValue: 25, priority: 10 }, thiếu name/ruleType/adjustType/weekdays).
+ * Nếu là snapshot UPDATE đầy đủ (đủ trường cốt lõi của loại quy tắc), giữ nguyên để bảo toàn
+ * thao tác xóa trắng các trường tùy chọn (thứ, khoảng ngày, phạm vi).
+ */
+export function resolveEffectiveProposedRule(request) {
+  const proposed =
+    request?.proposedRule && typeof request.proposedRule === 'object' ? request.proposedRule : null;
+  const current =
+    request?.currentRule && typeof request.currentRule === 'object' ? request.currentRule : null;
+
+  if (!proposed) return current;
+  if (request?.requestType !== 'UPDATE' || !current) return proposed;
+
+  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const isBase = current.ruleType === 'BASE';
+  const isPartial = isBase
+    ? !hasOwn(proposed, 'ruleType') ||
+      !hasOwn(proposed, 'name') ||
+      !hasOwn(proposed, 'roomId') ||
+      !hasOwn(proposed, 'basePrice')
+    : !hasOwn(proposed, 'ruleType') ||
+      !hasOwn(proposed, 'name') ||
+      !hasOwn(proposed, 'adjustType') ||
+      !hasOwn(proposed, 'adjustValue');
+
+  if (!isPartial) return proposed;
+
+  return {
+    ...current,
+    ...proposed,
+    ruleType: proposed.ruleType ?? current.ruleType,
+    roomId: hasOwn(proposed, 'roomId') ? proposed.roomId : current.roomId,
+    name: proposed.name ?? current.name,
+    basePrice: proposed.basePrice ?? current.basePrice,
+    adjustType: proposed.adjustType ?? current.adjustType,
+    adjustValue: proposed.adjustValue ?? current.adjustValue,
+    weekdays: hasOwn(proposed, 'weekdays') ? proposed.weekdays : current.weekdays,
+    startDate: hasOwn(proposed, 'startDate') ? proposed.startDate : current.startDate,
+    endDate: hasOwn(proposed, 'endDate') ? proposed.endDate : current.endDate,
+    priority: proposed.priority ?? current.priority,
+  };
 }
