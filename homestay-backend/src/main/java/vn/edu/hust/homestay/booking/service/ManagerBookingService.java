@@ -806,6 +806,14 @@ public class ManagerBookingService {
         if (booking.getStatus() != BookingStatus.PENDING_DEPOSIT && booking.getStatus() != BookingStatus.CONFIRMED) {
             throw BusinessException.conflict("BOOKING_STATE_CONFLICT", "Booking ở trạng thái hiện tại không thể hủy");
         }
+        // Chặn hủy đơn khi đang có khoản đặt cọc chờ xử lý (VD: phiên VNPay PENDING) cho đến khi tất cả giao dịch được xác nhận hoặc từ chối
+        if (booking.getStatus() == BookingStatus.PENDING_DEPOSIT
+                && paymentRepository.existsByBookingIdAndTypeAndStatus(
+                        booking.getId(), Payment.PaymentType.DEPOSIT, Payment.PaymentStatus.PENDING)) {
+            throw BusinessException.conflict(
+                    "BOOKING_HAS_PENDING_DEPOSIT",
+                    "Đơn đặt phòng đang có giao dịch đặt cọc đang chờ xử lý. Vui lòng chờ giao dịch hoàn tất hoặc hết hiệu lực trước khi hủy đơn");
+        }
 
         int refundPercent = cancellationRefundPolicyService.resolveRefundPercent(booking);
         // Refund the confirmed deposit only; remaining PAYMENT is collected at checkout.
@@ -1655,9 +1663,10 @@ public class ManagerBookingService {
         if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
             grandTotalPrice = null;
             outstandingAmount = null;
-            if (booking.getStatus() == BookingStatus.CANCELLED) {
+            if (booking.getStatus() == BookingStatus.CANCELLED
+                    || (booking.getRefundAmount() != null && booking.getRefundAmount() > 0)) {
                 long committedRefund = booking.getRefundAmount() != null ? booking.getRefundAmount() : 0L;
-                // số tiền refund cho khách còn thiếu
+                // số tiền refund cho khách còn thiếu (bao gồm cả đơn EXPIRED phát sinh hoàn tiền do thanh toán VNPay trễ)
                 refundPendingAmount = Math.max(0L, committedRefund - refundedAmount);
             } else {
                 refundPendingAmount = null;

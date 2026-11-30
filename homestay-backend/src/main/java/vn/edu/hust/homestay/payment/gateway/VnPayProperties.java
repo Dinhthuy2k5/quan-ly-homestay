@@ -35,4 +35,7 @@ public class VnPayProperties {
 
     /** Thời gian chờ phản hồi HTTP từ VNPay (ms). */
     private int readTimeoutMs = 15_000;
+
+    /** Số phút tối đa giữ phiên VNPAY PENDING trước khi job tự đóng sang REJECTED (15 phút vnp_ExpireDate + 5 phút đệm). */
+    private long pendingExpireMinutes = 20;
 }

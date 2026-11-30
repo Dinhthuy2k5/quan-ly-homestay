@@ -348,6 +348,10 @@ export default function ManagerBookingDetailPage() {
   );
   const onlineDepositMethod = onlineDepositPayment?.paymentMethod || null;
   const paidOnline = Boolean(onlineDepositMethod);
+  // Đơn PENDING_DEPOSIT đang có khoản đặt cọc PENDING (VD: phiên VNPay chưa kết thúc) -> chặn hủy
+  const hasPendingDeposit =
+    booking?.status === 'PENDING_DEPOSIT' &&
+    (booking?.payments || []).some((p) => p.paymentType === 'DEPOSIT' && p.status === 'PENDING');
 
   const handleConfirmRefund = async (event) => {
     event.preventDefault();
@@ -2046,6 +2050,17 @@ export default function ManagerBookingDetailPage() {
               </button>
             </div>
 
+            {hasPendingDeposit && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                <p className="font-semibold">
+                  Chưa thể hủy booking vì đang có giao dịch đặt cọc chờ xử lý.
+                </p>
+                <p className="leading-relaxed text-amber-900">
+                  Cần chờ tất cả khoản đặt cọc của đơn được xác nhận hoặc từ chối/hết hiệu lực (phiên VNPay tự động hết hạn sau 20 phút) trước khi hủy đơn.
+                </p>
+              </div>
+            )}
+
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold text-[var(--color-ink)]">Nguồn yêu cầu hủy</legend>
               <div className="grid grid-cols-2 gap-2">
@@ -2144,7 +2159,7 @@ export default function ManagerBookingDetailPage() {
               >
                 Quay lại
               </button>
-              <button type="submit" disabled={cancelSubmitting || !selectedCancelReason || (selectedCancelReason === 'OTHER' && !otherCancelReason.trim())} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-700 px-4 text-sm font-bold text-white hover:bg-rose-800 disabled:opacity-50">
+              <button type="submit" disabled={hasPendingDeposit || cancelSubmitting || !selectedCancelReason || (selectedCancelReason === 'OTHER' && !otherCancelReason.trim())} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-rose-700 px-4 text-sm font-bold text-white hover:bg-rose-800 disabled:opacity-50">
                 <XCircle className="h-4 w-4" /> {cancelSubmitting ? 'Đang hủy…' : 'Xác nhận hủy booking'}
               </button>
             </div>

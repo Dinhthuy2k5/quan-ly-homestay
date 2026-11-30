@@ -7,9 +7,11 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 import vn.edu.hust.homestay.payment.entity.Payment;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.List;
+import java.util.Set;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
@@ -64,6 +66,35 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             Long bookingId,
             Payment.PaymentType type,
             Payment.PaymentStatus status
+    );
+
+    /** Kiểm tra booking có đang tồn tại khoản thanh toán ở trạng thái chỉ định (VD: DEPOSIT PENDING chặn hủy đơn). */
+    boolean existsByBookingIdAndTypeAndStatus(
+            Long bookingId,
+            Payment.PaymentType type,
+            Payment.PaymentStatus status
+    );
+
+    /** Quét theo lô các phiên đặt cọc trực tuyến (VNPAY) còn PENDING nhưng đã quá thời hạn thanh toán. */
+    List<Payment> findTop100ByTypeAndMethodAndStatusAndCreatedAtLessThanEqualOrderByIdAsc(
+            Payment.PaymentType type,
+            Payment.PaymentMethod method,
+            Payment.PaymentStatus status,
+            LocalDateTime cutoffUtc
+    );
+
+    /** Lấy tập bookingId đang có khoản thanh toán ở trạng thái chỉ định (dùng tạm hoãn EXPIRED khi đang có phiên cọc PENDING). */
+    @Query("""
+            SELECT DISTINCT payment.bookingId
+            FROM Payment payment
+            WHERE payment.bookingId IN :bookingIds
+              AND payment.type = :type
+              AND payment.status = :status
+            """)
+    Set<Long> findBookingIdsWithPaymentTypeAndStatus(
+            @Param("bookingIds") Collection<Long> bookingIds,
+            @Param("type") Payment.PaymentType type,
+            @Param("status") Payment.PaymentStatus status
     );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

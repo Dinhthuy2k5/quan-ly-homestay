@@ -21,6 +21,7 @@ import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.auth.security.JwtService;
 import vn.edu.hust.homestay.booking.dto.ManagerAdjustBookingRequest;
 import vn.edu.hust.homestay.booking.dto.ManagerCreateBookingRequest;
+import vn.edu.hust.homestay.booking.service.BookingHoldExpirationService;
 import vn.edu.hust.homestay.booking.service.ManagerBookingService;
 import vn.edu.hust.homestay.service.dto.CustomerBookingServiceSelectionRequest;
 import vn.edu.hust.homestay.service.dto.ManagerBookServiceRequest;
@@ -83,6 +84,7 @@ class ManagerBookingTests {
     @Autowired private BookingRoomNightRepository bookingRoomNightRepository;
     @Autowired private JwtService jwtService;
     @Autowired private ManagerBookingService managerBookingService;
+    @Autowired private BookingHoldExpirationService bookingHoldExpirationService;
 
     private MockMvc mockMvc;
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
@@ -3031,5 +3033,140 @@ class ManagerBookingTests {
                 .andExpect(jsonPath("$.data.grandTotalPrice", is(nullValue())))
                 .andExpect(jsonPath("$.data.outstandingAmount", is(nullValue())))
                 .andExpect(jsonPath("$.data.refundPendingAmount", is(nullValue())));
+    }
+
+    @Test
+    @DisplayName("API-MGR-BOOK-07: Booking EXPIRED phát sinh hoàn tiền (do VNPay thanh toán trễ) trả đúng refundPendingAmount")
+    void getBookingBalance_ExpiredBookingWithLateRefund_ReturnsRefundPendingAmount() throws Exception {
+        LocalDate checkIn = LocalDate.now().plusDays(12);
+        LocalDate checkOut = checkIn.plusDays(2);
+        Booking booking = createSampleBooking(homestay1Id, room1, "HS-BAL-EXR-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900013", "Khách Hết Hạn Hoàn Tiền", checkIn, checkOut, BookingStatus.EXPIRED);
+        booking.setRefundAmount(480_000L);
+        bookingRepository.saveAndFlush(booking);
+
+        mockMvc.perform(get("/api/v1/manager/bookings/" + booking.getId() + "/balance")
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.grandTotalPrice", is(nullValue())))
+                .andExpect(jsonPath("$.data.outstandingAmount", is(nullValue())))
+                .andExpect(jsonPath("$.data.refundPendingAmount", is(480_000)));
+    }
+
+    @Test
+    @DisplayName("API-MGR-BOOK-06: Chặn Quản lý hủy booking PENDING_DEPOSIT khi đang có phiên VNPay PENDING (409 BOOKING_HAS_PENDING_DEPOSIT)")
+    void managerCancelBooking_BlockedWhilePendingVnPayDepositExists() throws Exception {
+        LocalDate checkIn = LocalDate.now().plusDays(65);
+        Booking booking = createSampleBooking(homestay1Id, room1, "HS-MGR-PVN-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900014", "Khách Đang Trả VNPay", checkIn, checkIn.plusDays(2), BookingStatus.PENDING_DEPOSIT);
+
+        Payment pendingVnPay = new Payment();
+        pendingVnPay.setBookingId(booking.getId());
+        pendingVnPay.setHomestayId(booking.getHomestayId());
+        pendingVnPay.setType(Payment.PaymentType.DEPOSIT);
+        pendingVnPay.setAmount(booking.getDepositAmount());
+        pendingVnPay.setMethod(Payment.PaymentMethod.VNPAY);
+        pendingVnPay.setStatus(Payment.PaymentStatus.PENDING);
+        pendingVnPay.setProviderOrderId("DEP_" + booking.getId() + "_20261130001000_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        pendingVnPay.setCreatedBy(manager1.getId());
+        paymentRepository.saveAndFlush(pendingVnPay);
+
+        String cancelBody = objectMapper.writeValueAsString(Map.of(
+                "reason", "Khách yêu cầu hủy",
+                "requestedByCustomer", true
+        ));
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/cancel")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cancelBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("BOOKING_HAS_PENDING_DEPOSIT")));
+
+        assertEquals("PENDING_DEPOSIT", jdbcTemplate.queryForObject(
+                "SELECT status FROM bookings WHERE id = ?", String.class, booking.getId()));
+    }
+
+    @Test
+    @DisplayName("BookingHoldExpirationService: Bước 1 đóng VNPAY PENDING quá 20 phút (không đụng CK thủ công); Bước 2 tạm hoãn EXPIRED cho đơn đang có VNPAY PENDING còn hạn")
+    void expirationCycle_ClosesStaleVnPayAndDefersOverdueBookingWithActiveVnPay() {
+        Instant now = Instant.now();
+        LocalDateTime expiredHoldUtc = LocalDateTime.ofInstant(now.minusSeconds(300), ZoneOffset.UTC);
+
+        // 1. Booking A: quá holdExpiresAt 5 phút NHƯNG vừa mở VNPay cách đây 5 phút (< 20 phút) -> TẠM HOÃN EXPIRED, giữ nguyên đêm phòng
+        LocalDate checkInA = LocalDate.now().plusDays(110);
+        Booking bookingDeferred = createSampleBooking(homestay1Id, room1, "HS-EXP-DEF-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900015", "Khách Đang Nhập OTP", checkInA, checkInA.plusDays(2), BookingStatus.PENDING_DEPOSIT);
+        bookingDeferred.setHoldExpiresAt(expiredHoldUtc);
+        bookingRepository.saveAndFlush(bookingDeferred);
+
+        Payment freshVnPay = new Payment();
+        freshVnPay.setBookingId(bookingDeferred.getId());
+        freshVnPay.setHomestayId(homestay1Id);
+        freshVnPay.setType(Payment.PaymentType.DEPOSIT);
+        freshVnPay.setAmount(bookingDeferred.getDepositAmount());
+        freshVnPay.setMethod(Payment.PaymentMethod.VNPAY);
+        freshVnPay.setStatus(Payment.PaymentStatus.PENDING);
+        freshVnPay.setProviderOrderId("DEP_" + bookingDeferred.getId() + "_20261130000500_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        freshVnPay.setCreatedBy(manager1.getId());
+        freshVnPay.setCreatedAt(LocalDateTime.ofInstant(now.minusSeconds(5 * 60), ZoneOffset.UTC));
+        freshVnPay = paymentRepository.saveAndFlush(freshVnPay);
+
+        // 2. Booking B: quá holdExpiresAt 5 phút VÀ phiên VNPay tạo từ 25 phút trước (> 20 phút) -> Bước 1 đóng VNPay, Bước 2 chuyển EXPIRED & nhả phòng
+        LocalDate checkInB = LocalDate.now().plusDays(115);
+        Booking bookingExpired = createSampleBooking(homestay1Id, room1, "HS-EXP-OUT-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900016", "Khách Bỏ Ngang VNPay", checkInB, checkInB.plusDays(2), BookingStatus.PENDING_DEPOSIT);
+        bookingExpired.setHoldExpiresAt(expiredHoldUtc);
+        bookingRepository.saveAndFlush(bookingExpired);
+
+        Payment staleVnPay = new Payment();
+        staleVnPay.setBookingId(bookingExpired.getId());
+        staleVnPay.setHomestayId(homestay1Id);
+        staleVnPay.setType(Payment.PaymentType.DEPOSIT);
+        staleVnPay.setAmount(bookingExpired.getDepositAmount());
+        staleVnPay.setMethod(Payment.PaymentMethod.VNPAY);
+        staleVnPay.setStatus(Payment.PaymentStatus.PENDING);
+        staleVnPay.setProviderOrderId("DEP_" + bookingExpired.getId() + "_20261129234500_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        staleVnPay.setCreatedBy(manager1.getId());
+        staleVnPay.setCreatedAt(LocalDateTime.ofInstant(now.minusSeconds(25 * 60), ZoneOffset.UTC));
+        staleVnPay = paymentRepository.saveAndFlush(staleVnPay);
+
+        // 3. Booking C: đang PENDING_APPROVAL với BANK_TRANSFER PENDING từ 60 phút trước -> KHÔNG bị job đóng
+        LocalDate checkInC = LocalDate.now().plusDays(120);
+        Booking bookingManual = createSampleBooking(homestay1Id, room1, "HS-EXP-MAN-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900017", "Khách CK Chờ Duyệt", checkInC, checkInC.plusDays(2), BookingStatus.PENDING_APPROVAL);
+        Payment oldManualDeposit = new Payment();
+        oldManualDeposit.setBookingId(bookingManual.getId());
+        oldManualDeposit.setHomestayId(homestay1Id);
+        oldManualDeposit.setType(Payment.PaymentType.DEPOSIT);
+        oldManualDeposit.setAmount(bookingManual.getDepositAmount());
+        oldManualDeposit.setMethod(Payment.PaymentMethod.BANK_TRANSFER);
+        oldManualDeposit.setStatus(Payment.PaymentStatus.PENDING);
+        oldManualDeposit.setCreatedBy(manager1.getId());
+        oldManualDeposit.setCreatedAt(LocalDateTime.ofInstant(now.minusSeconds(60 * 60), ZoneOffset.UTC));
+        oldManualDeposit = paymentRepository.saveAndFlush(oldManualDeposit);
+
+        bookingHoldExpirationService.runExpirationCycle();
+
+        // Kiểm chứng Booking A: được tạm hoãn EXPIRED, giữ nguyên phòng và phiên VNPay vẫn PENDING
+        assertEquals("PENDING", jdbcTemplate.queryForObject(
+                "SELECT status FROM payments WHERE id = ?", String.class, freshVnPay.getId()));
+        assertEquals("PENDING_DEPOSIT", jdbcTemplate.queryForObject(
+                "SELECT status FROM bookings WHERE id = ?", String.class, bookingDeferred.getId()));
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking_room_nights WHERE booking_id = ?", Integer.class, bookingDeferred.getId()));
+
+        // Kiểm chứng Booking B: phiên VNPay cũ đóng REJECTED, booking chuyển EXPIRED và đã giải phóng đêm phòng
+        assertEquals("REJECTED", jdbcTemplate.queryForObject(
+                "SELECT status FROM payments WHERE id = ?", String.class, staleVnPay.getId()));
+        assertEquals("EXPIRED", jdbcTemplate.queryForObject(
+                "SELECT status FROM bookings WHERE id = ?", String.class, bookingExpired.getId()));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking_room_nights WHERE booking_id = ?", Integer.class, bookingExpired.getId()));
+
+        // Kiểm chứng Booking C: BANK_TRANSFER PENDING không bị đóng nhầm
+        assertEquals("PENDING", jdbcTemplate.queryForObject(
+                "SELECT status FROM payments WHERE id = ?", String.class, oldManualDeposit.getId()));
+        assertEquals("PENDING_APPROVAL", jdbcTemplate.queryForObject(
+                "SELECT status FROM bookings WHERE id = ?", String.class, bookingManual.getId()));
     }
 }

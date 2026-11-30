@@ -77,6 +77,7 @@ app:
       ip-addr: ${VNPAY_IP_ADDR:127.0.0.1}
       connect-timeout-ms: ${VNPAY_CONNECT_TIMEOUT_MS:10000}
       read-timeout-ms: ${VNPAY_READ_TIMEOUT_MS:15000}
+      pending-expire-minutes: ${VNPAY_PENDING_EXPIRE_MINUTES:20}
 
 logging:
   level:

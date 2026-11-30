@@ -1374,6 +1374,56 @@ class CustomerBookingTests {
     }
 
     @Test
+    @DisplayName("API-CUS-04: Chặn khách hủy đơn PENDING_DEPOSIT khi còn phiên VNPay PENDING (409 BOOKING_HAS_PENDING_DEPOSIT); chỉ cho hủy sau khi phiên đã kết thúc")
+    void cancelBooking_BlockedWhilePendingVnPayExists_AllowedAfterRejected() throws Exception {
+        LocalDate checkIn = findFreeCheckInDate(10);
+        CreateBookingRequest req = bookingRequest(checkIn, 2, 2);
+        String responseJson = mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        Long bookingId = objectMapper.readTree(responseJson).path("data").path("id").asLong();
+        Booking booking = bookingRepository.findById(bookingId).orElseThrow();
+
+        Payment pendingVnPay = new Payment();
+        pendingVnPay.setBookingId(booking.getId());
+        pendingVnPay.setHomestayId(booking.getHomestayId());
+        pendingVnPay.setType(Payment.PaymentType.DEPOSIT);
+        pendingVnPay.setAmount(booking.getDepositAmount());
+        pendingVnPay.setMethod(Payment.PaymentMethod.VNPAY);
+        pendingVnPay.setStatus(Payment.PaymentStatus.PENDING);
+        pendingVnPay.setProviderOrderId("DEP_" + booking.getId() + "_20261130001000_" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        pendingVnPay.setCreatedBy(customer.getId());
+        pendingVnPay = paymentRepository.saveAndFlush(pendingVnPay);
+
+        // 1. Có phiên VNPay PENDING -> chặn hủy 409 BOOKING_HAS_PENDING_DEPOSIT
+        mockMvc.perform(post("/api/v1/customer/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\": \"Đổi kế hoạch\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("BOOKING_HAS_PENDING_DEPOSIT")));
+
+        assertEquals(BookingStatus.PENDING_DEPOSIT, bookingRepository.findById(bookingId).orElseThrow().getStatus());
+        assertEquals(2, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM booking_room_nights WHERE booking_id = ?", Integer.class, bookingId));
+
+        // 2. Sau khi phiên VNPay chuyển sang REJECTED -> cho phép hủy đơn bình thường
+        pendingVnPay.setStatus(Payment.PaymentStatus.REJECTED);
+        pendingVnPay.setRejectionReason("Khách hủy giao dịch trên cổng VNPay");
+        paymentRepository.saveAndFlush(pendingVnPay);
+
+        mockMvc.perform(post("/api/v1/customer/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\": \"Đổi kế hoạch\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("CANCELLED")));
+    }
+
+    @Test
     @DisplayName("API-CUS-09: Khách hàng điều chỉnh danh sách phòng (roomIds) thành công")
     void adjustBookingChangeRoomsSuccess() throws Exception {
         LocalDate checkIn = findFreeCheckInDate(3);

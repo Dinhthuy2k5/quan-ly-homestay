@@ -410,6 +410,10 @@ export default function CustomerBookingDetailPage() {
   const latestPendingOnlineDeposit = (booking?.payments || []).find(
     (p) => p.paymentType === 'DEPOSIT' && p.status === 'PENDING' && isOnlinePaymentMethod(p.paymentMethod),
   );
+  // Đơn PENDING_DEPOSIT đang có ít nhất 1 khoản cọc PENDING -> chặn hủy cho đến khi tất cả giao dịch kết thúc
+  const hasPendingDeposit =
+    booking?.status === 'PENDING_DEPOSIT' &&
+    (booking?.payments || []).some((p) => p.paymentType === 'DEPOSIT' && p.status === 'PENDING');
 
   const handleCancelBooking = async (event) => {
     event.preventDefault();
@@ -1768,6 +1772,35 @@ export default function CustomerBookingDetailPage() {
               </p>
             </div>
 
+            {hasPendingDeposit && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-2.5">
+                <p className="font-semibold">
+                  Chưa thể hủy đơn vì đang có giao dịch đặt cọc chờ xử lý.
+                </p>
+                <p className="leading-relaxed text-amber-900">
+                  Vui lòng chờ tất cả giao dịch đặt cọc được xác nhận hoặc từ chối/hết hiệu lực (tự động sau 20 phút với phiên VNPay bỏ dở) rồi mới thực hiện hủy đơn.
+                </p>
+                {latestPendingOnlineDeposit && (
+                  <button
+                    type="button"
+                    disabled={Boolean(verifyingKey)}
+                    onClick={() => {
+                      setCancelModalOpen(false);
+                      setCancelError('');
+                      handleVerifyOnlinePayment(
+                        latestPendingOnlineDeposit.id,
+                        latestPendingOnlineDeposit.paymentMethod,
+                      );
+                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-100/60 disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Kiểm tra giao dịch VNPay gần nhất</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {confirmedDepositAmount > 0 && (
               paidOnline ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-950 space-y-1">
@@ -1847,7 +1880,7 @@ export default function CustomerBookingDetailPage() {
               </button>
               <button
                 type="submit"
-                disabled={cancelSubmitting || cancelReason.length > 255}
+                disabled={hasPendingDeposit || cancelSubmitting || cancelReason.length > 255}
                 className="min-h-10 rounded-xl bg-rose-600 px-4 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
               >
                 {cancelSubmitting ? 'Đang hủy...' : 'Xác nhận hủy'}

@@ -30,6 +30,7 @@ export const ERROR_MESSAGES = {
   ROOM_HAS_CONFLICTING_BOOKINGS: 'Phòng đang có lịch đặt phòng mâu thuẫn với thông tin mới.',
   HOMESTAY_INACTIVE: 'Homestay hiện đang tạm ngừng hoạt động.',
   BOOKING_STATE_CONFLICT: 'Trạng thái booking đã thay đổi. Vui lòng tải lại trang.',
+  BOOKING_HAS_PENDING_DEPOSIT: 'Đơn đặt phòng đang có giao dịch đặt cọc chờ xử lý. Vui lòng kiểm tra kết quả giao dịch hoặc chờ phiên thanh toán hết hiệu lực trước khi hủy đơn.',
   BOOKING_HOLD_EXPIRED: 'Đơn đặt phòng đã hết thời hạn giữ chỗ.',
   BOOKING_CONCURRENT_MODIFICATION: 'Booking vừa được người khác cập nhật. Vui lòng tải lại trang.',
   ADJUSTMENT_WINDOW_CLOSED: 'Đã quá thời hạn được phép điều chỉnh booking.',

@@ -277,6 +277,14 @@ public class CustomerBookingService {
                 && booking.getStatus() != BookingStatus.CONFIRMED) {
             throw BusinessException.conflict("CANCELLATION_NOT_ALLOWED", "Đơn đặt phòng ở trạng thái hiện tại không thể hủy");
         }
+        // Chặn hủy đơn khi đang có phiên đặt cọc chờ xử lý (VD: VNPay PENDING) để tránh mất quyền lợi hoặc lệch trạng thái thanh toán
+        if (booking.getStatus() == BookingStatus.PENDING_DEPOSIT
+                && paymentRepository.existsByBookingIdAndTypeAndStatus(
+                        booking.getId(), Payment.PaymentType.DEPOSIT, Payment.PaymentStatus.PENDING)) {
+            throw BusinessException.conflict(
+                    "BOOKING_HAS_PENDING_DEPOSIT",
+                    "Đơn đặt phòng đang có giao dịch đặt cọc chờ xử lý. Vui lòng kiểm tra kết quả giao dịch hoặc chờ giao dịch hoàn tất/hết hiệu lực trước khi hủy đơn");
+        }
 
         int refundPercent = cancellationRefundPolicyService.resolveRefundPercent(booking);
         // Khách chỉ được hủy trước kỳ lưu trú; thanh toán còn lại thu lúc checkout và không hoàn tiền ở đây.
