@@ -18,6 +18,8 @@ import vn.edu.hust.homestay.booking.repository.BookingRepository;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import vn.edu.hust.homestay.payment.dto.ConfirmRefundRequest;
 import vn.edu.hust.homestay.payment.dto.ConfirmRefundResponse;
+import vn.edu.hust.homestay.payment.dto.OnlineDepositInitRequest;
+import vn.edu.hust.homestay.payment.dto.OnlineDepositInitResponse;
 import vn.edu.hust.homestay.payment.dto.OnlineDepositVerifyResponse;
 import vn.edu.hust.homestay.payment.entity.Payment;
 import vn.edu.hust.homestay.payment.entity.Payment.PaymentMethod;
@@ -54,6 +56,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -153,6 +156,55 @@ class OnlinePaymentGatewayTests {
                 new GatewayCreateCommand("DEP_1_20261125213045_AAAAAA", 500_000L, "Dat coc", "http://localhost:5173/customer/bookings/1", "")
         ));
         assertEquals("PAYMENT_GATEWAY_NOT_CONFIGURED", ex.getCode());
+    }
+
+    @Test
+    @DisplayName("API-PAY-05: tái sử dụng phiên VNPAY PENDING còn trong 13 phút; quá 13 phút hoặc đổi tiền cọc mới đóng phiên cũ và tạo Payment mới")
+    void initiateOnlineDepositReusesActiveSessionAndCreatesNewAfterExpiryOrAmountChange() {
+        UserPrincipal customer = customerPrincipal(25L);
+        Booking booking = sampleBooking(530L, 1L, 25L, BookingStatus.PENDING_DEPOSIT, 480_000L);
+        bookingStore.put(530L, booking);
+
+        // 1. Khởi tạo lần 1 -> tạo 1 Payment PENDING mới
+        OnlineDepositInitResponse first = onlineDepositService.initiateOnlineDeposit(
+                customer, 530L, new OnlineDepositInitRequest("VNPAY")
+        );
+        assertEquals(1, paymentStore.size());
+        assertEquals(PaymentStatus.PENDING, first.status());
+
+        // 2. Khách quay lại bấm thanh toán lần 2 ngay (trong vòng 13 phút, cùng số tiền) -> tái sử dụng đúng Payment & payUrl cũ
+        OnlineDepositInitResponse second = onlineDepositService.initiateOnlineDeposit(
+                customer, 530L, new OnlineDepositInitRequest("VNPAY")
+        );
+        assertEquals(1, paymentStore.size());
+        assertEquals(first.paymentId(), second.paymentId());
+        assertEquals(first.providerOrderId(), second.providerOrderId());
+        assertEquals(first.payUrl(), second.payUrl());
+
+        // 3. Quá 13 phút (tạo từ 14 phút trước) -> đóng phiên cũ REJECTED và tạo Payment mới với providerOrderId mới
+        Payment firstPayment = paymentStore.get(first.paymentId());
+        firstPayment.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(14));
+
+        OnlineDepositInitResponse afterExpiry = onlineDepositService.initiateOnlineDeposit(
+                customer, 530L, new OnlineDepositInitRequest("VNPAY")
+        );
+        assertEquals(2, paymentStore.size());
+        assertEquals(PaymentStatus.REJECTED, firstPayment.getStatus());
+        assertNotNull(firstPayment.getRejectionReason());
+        assertNotEquals(first.paymentId(), afterExpiry.paymentId());
+        assertNotEquals(first.providerOrderId(), afterExpiry.providerOrderId());
+        assertEquals(PaymentStatus.PENDING, paymentStore.get(afterExpiry.paymentId()).getStatus());
+
+        // 4. Khách điều chỉnh booking làm đổi tiền cọc (480k -> 720k) -> đóng phiên 480k cũ và tạo phiên 720k mới
+        booking.setDepositAmount(720_000L);
+        OnlineDepositInitResponse afterAmountChange = onlineDepositService.initiateOnlineDeposit(
+                customer, 530L, new OnlineDepositInitRequest("VNPAY")
+        );
+        assertEquals(3, paymentStore.size());
+        assertEquals(PaymentStatus.REJECTED, paymentStore.get(afterExpiry.paymentId()).getStatus());
+        assertNotEquals(afterExpiry.paymentId(), afterAmountChange.paymentId());
+        assertEquals(720_000L, afterAmountChange.amount());
+        assertEquals(PaymentStatus.PENDING, paymentStore.get(afterAmountChange.paymentId()).getStatus());
     }
 
     @Test

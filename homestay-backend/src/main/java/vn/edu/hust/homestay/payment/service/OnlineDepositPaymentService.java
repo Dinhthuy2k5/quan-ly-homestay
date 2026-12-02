@@ -32,6 +32,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +59,8 @@ public class OnlineDepositPaymentService {
     private static final String DEFAULT_PROVIDER = "VNPAY";
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter ORDER_TS_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    /** Cửa sổ tái sử dụng phiên VNPAY PENDING cũ (13 phút: còn ít nhất 2 phút trước mốc vnp_ExpireDate = 15 phút). */
+    private static final long REUSABLE_PENDING_SESSION_MINUTES = 13L;
 
     private final BookingRepository bookingRepository;
     private final PaymentRepository paymentRepository;
@@ -112,6 +116,64 @@ public class OnlineDepositPaymentService {
                 throw BusinessException.badRequest("DEPOSIT_AMOUNT_INVALID", "Số tiền đặt cọc của đơn không hợp lệ");
             }
 
+            // Kiểm tra phiên đặt cọc trực tuyến (VNPAY) PENDING gần nhất của booking:
+            // - Nếu cùng số tiền cọc và tạo chưa quá 13 phút (còn >= 2 phút trước vnp_ExpireDate 15 phút) -> tái sử dụng phiên cũ
+            // - Nếu đã quá 13 phút hoặc số tiền cọc đã đổi (do điều chỉnh đơn) -> đóng phiên cũ sang REJECTED và tạo phiên mới
+            List<Payment> existingPendingOnline = paymentRepository
+                    .findByBookingIdAndTypeAndStatus(booking.getId(), PaymentType.DEPOSIT, PaymentStatus.PENDING)
+                    .stream()
+                    .filter(existing -> existing.getMethod() == gateway.getSupportedMethod())
+                    .sorted(Comparator
+                            .comparing(Payment::getCreatedAt, Comparator.nullsFirst(Comparator.reverseOrder()))
+                            .thenComparing(Payment::getId, Comparator.nullsFirst(Comparator.reverseOrder())))
+                    .toList();
+
+            LocalDateTime reuseCutoffUtc = nowUtc.minusMinutes(REUSABLE_PENDING_SESSION_MINUTES);
+            Payment reusable = existingPendingOnline.stream()
+                    .filter(existing -> existing.getProviderOrderId() != null
+                            && !existing.getProviderOrderId().isBlank()
+                            && booking.getDepositAmount().equals(existing.getAmount())
+                            && existing.getCreatedAt() != null
+                            && existing.getCreatedAt().isAfter(reuseCutoffUtc))
+                    .findFirst()
+                    .orElse(null);
+
+            if (reusable != null) {
+                // Dọn các phiên PENDING cũ hơn (nếu có từ trước) để luôn giữ đúng 1 phiên PENDING duy nhất
+                List<Payment> olderPending = new ArrayList<>();
+                for (Payment other : existingPendingOnline) {
+                    if (!other.getId().equals(reusable.getId())) {
+                        other.setStatus(PaymentStatus.REJECTED);
+                        other.setRejectionReason("Phiên thanh toán trực tuyến trước đã quá hạn hoặc được thay thế");
+                        olderPending.add(other);
+                    }
+                }
+                if (!olderPending.isEmpty()) {
+                    paymentRepository.saveAllAndFlush(olderPending);
+                }
+
+                return new CreatedPendingPayment(
+                        reusable.getId(),
+                        booking.getId(),
+                        booking.getCode(),
+                        reusable.getAmount(),
+                        reusable.getProviderOrderId(),
+                        true
+                );
+            }
+
+            if (!existingPendingOnline.isEmpty()) {
+                for (Payment stale : existingPendingOnline) {
+                    stale.setStatus(PaymentStatus.REJECTED);
+                    boolean amountChanged = !booking.getDepositAmount().equals(stale.getAmount());
+                    stale.setRejectionReason(amountChanged
+                            ? "Số tiền đặt cọc của đơn đã thay đổi nên đóng phiên thanh toán cũ"
+                            : "Phiên thanh toán VNPay trước đã gần hết hoặc hết hiệu lực (quá "
+                                    + REUSABLE_PENDING_SESSION_MINUTES + " phút)");
+                }
+                paymentRepository.saveAllAndFlush(existingPendingOnline);
+            }
+
             // Nhúng mốc yyyyMMddHHmmss (GMT+7) trong provider_order_id để VNPay querydr/refund khớp chính xác vnp_TransactionDate
             String providerOrderId = generateOrderId("DEP", booking.getId());
 
@@ -125,6 +187,7 @@ public class OnlineDepositPaymentService {
             payment.setProviderOrderId(providerOrderId);
             payment.setNote("Đặt cọc trực tuyến qua " + formatProviderDisplayName(gateway.getSupportedMethod()));
             payment.setCreatedBy(principal.getId());
+            payment.setCreatedAt(nowUtc);
             Payment saved = paymentRepository.saveAndFlush(payment);
 
             return new CreatedPendingPayment(
@@ -132,7 +195,8 @@ public class OnlineDepositPaymentService {
                     booking.getId(),
                     booking.getCode(),
                     saved.getAmount(),
-                    saved.getProviderOrderId()
+                    saved.getProviderOrderId(),
+                    false
             );
         });
 
@@ -167,7 +231,9 @@ public class OnlineDepositPaymentService {
                     result.payUrl()
             );
         } catch (RuntimeException exception) {
-            markPaymentFailedQuietly(pending.paymentId(), exception.getMessage());
+            if (!pending.reused()) {
+                markPaymentFailedQuietly(pending.paymentId(), exception.getMessage());
+            }
             throw exception;
         }
     }
@@ -576,6 +642,7 @@ public class OnlineDepositPaymentService {
             Long bookingId,
             String bookingCode,
             Long amount,
-            String providerOrderId
+            String providerOrderId,
+            boolean reused
     ) {}
 }
