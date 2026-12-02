@@ -156,3 +156,16 @@ export async function rejectDirectorPriceRequestApi(requestId, reason) {
   });
   return res.data?.data || null;
 }
+
+/**
+ * API-DIR-POL-01 (GET): Lấy danh sách chính sách toàn công ty (policy_settings),
+ * gom nhóm theo policyGroup và hỗ trợ lọc tùy chọn theo ?policyGroup=...
+ */
+export async function getDirectorPoliciesApi({ policyGroup, signal } = {}) {
+  const params = {};
+  if (policyGroup?.trim()) {
+    params.policyGroup = policyGroup.trim();
+  }
+  const res = await apiClient.get('/director/policies', { params, signal });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+}

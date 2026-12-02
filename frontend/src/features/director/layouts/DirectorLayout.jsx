@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Building2, ChevronRight, CircleDollarSign, ShieldCheck } from 'lucide-react';
+import { Building2, ChevronRight, CircleDollarSign, ScrollText, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../auth/context/useAuth';
 
 const DIRECTOR_NAV_ITEMS = [
@@ -14,6 +14,12 @@ const DIRECTOR_NAV_ITEMS = [
     to: '/director/price-requests',
     label: 'Phê duyệt giá',
     icon: CircleDollarSign,
+    end: false,
+  },
+  {
+    to: '/director/policies',
+    label: 'Chính sách công ty',
+    icon: ScrollText,
     end: false,
   },
 ];
@@ -138,7 +144,7 @@ export function DirectorLayout() {
               <span>Khu vực Giám đốc</span>
             </div>
             <p className="leading-relaxed">
-              Quản lý toàn bộ cơ sở homestay, phân công Quản lý và theo dõi, phê duyệt các đề xuất quy tắc giá phòng.
+              Quản lý toàn bộ cơ sở homestay, phân công Quản lý, phê duyệt quy tắc giá phòng và quản lý chính sách toàn công ty.
             </p>
           </div>
         </aside>

@@ -12,4 +12,7 @@ public interface PolicySettingRepository extends JpaRepository<PolicySetting, Lo
     Optional<PolicySetting> findByPolicyGroupAndPolicyKey(String policyGroup, String policyKey);
 
     List<PolicySetting> findByPolicyGroupAndPolicyKeyIn(String policyGroup, Collection<String> policyKeys);
+
+    /** API-DIR-POL-01: Lấy danh sách chính sách theo một nhóm cụ thể. */
+    List<PolicySetting> findByPolicyGroup(String policyGroup);
 }
