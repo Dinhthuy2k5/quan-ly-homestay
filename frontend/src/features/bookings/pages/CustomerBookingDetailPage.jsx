@@ -78,6 +78,7 @@ export default function CustomerBookingDetailPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const autoVerifiedPaymentRef = useRef('');
+  const pendingOnlineRedirectRef = useRef(false);
 
   const [booking, setBooking] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -377,9 +378,38 @@ export default function CustomerBookingDetailPage() {
     handleVerifyVnPayReturn(vnpTxnRef, vnpParams);
   }, [bookingId, searchParams, setSearchParams, handleVerifyVnPayReturn]);
 
+  // Khôi phục trạng thái nút và tự làm mới dữ liệu khi trình duyệt bấm Back (bfcache) hoặc quay lại tab sau khi chuyển sang VNPay
+  useEffect(() => {
+    const resetAfterGatewayReturn = () => {
+      pendingOnlineRedirectRef.current = false;
+      setOnlineSubmitting(false);
+      setRefreshKey((k) => k + 1);
+    };
+
+    const handlePageShow = (event) => {
+      if (event.persisted || pendingOnlineRedirectRef.current) {
+        resetAfterGatewayReturn();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && pendingOnlineRedirectRef.current) {
+        resetAfterGatewayReturn();
+      }
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
   // Gọi API-PAY-05 khởi tạo phiên thanh toán trực tuyến qua VNPay và chuyển hướng sang payUrl
   const handleStartOnlineDeposit = async () => {
     if (!booking?.id) return;
+    pendingOnlineRedirectRef.current = false;
     setOnlineSubmitting(true);
     setOnlineError('');
     setOnlineVerifyBanner(null);
@@ -388,8 +418,10 @@ export default function CustomerBookingDetailPage() {
       if (!result?.payUrl) {
         throw new Error('Không nhận được đường dẫn thanh toán từ cổng VNPay.');
       }
+      pendingOnlineRedirectRef.current = true;
       window.location.href = result.payUrl;
     } catch (err) {
+      pendingOnlineRedirectRef.current = false;
       setOnlineError(getErrorMessage(err) || 'Không thể khởi tạo phiên thanh toán VNPay. Vui lòng thử lại.');
       setOnlineSubmitting(false);
     }
