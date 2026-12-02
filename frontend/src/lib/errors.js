@@ -54,6 +54,7 @@ export const ERROR_MESSAGES = {
   PRICE_REQUEST_NOT_FOUND: 'Không tìm thấy yêu cầu thay đổi quy tắc giá.',
   PRICE_REQUEST_ALREADY_PENDING: 'Đã có yêu cầu thay đổi giá đang chờ phê duyệt cho mục này.',
   PRICE_REQUEST_ALREADY_REVIEWED: 'Yêu cầu thay đổi giá này đã được xử lý.',
+  REJECTION_REASON_REQUIRED: 'Vui lòng nhập lý do từ chối yêu cầu thay đổi giá.',
   PRICE_RULE_CONFLICT: 'Quy tắc giá bị trùng hoặc xung đột với quy tắc khác.',
   INVALID_PRICE_RULE: 'Thông tin quy tắc giá không hợp lệ.',
   PRICE_RULE_BASE_REQUIRES_ROOM: 'Quy tắc giá cơ bản bắt buộc phải chỉ định phòng.',

@@ -91,6 +91,11 @@ test('getErrorMessage returns friendly Vietnamese message from error code', () =
   };
   assert.equal(getErrorMessage(errPriceAlreadyReviewed), ERROR_MESSAGES.PRICE_REQUEST_ALREADY_REVIEWED);
 
+  const errRejectionReasonRequired = {
+    response: { data: { error: { code: 'REJECTION_REASON_REQUIRED' } } },
+  };
+  assert.equal(getErrorMessage(errRejectionReasonRequired), ERROR_MESSAGES.REJECTION_REASON_REQUIRED);
+
   const errHomestayNameExists = { response: { data: { error: { code: 'HOMESTAY_NAME_EXISTS' } } } };
   assert.equal(getErrorMessage(errHomestayNameExists), ERROR_MESSAGES.HOMESTAY_NAME_EXISTS);
 

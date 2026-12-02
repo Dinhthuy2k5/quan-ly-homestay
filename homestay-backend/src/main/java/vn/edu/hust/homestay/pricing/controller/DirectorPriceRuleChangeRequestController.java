@@ -8,6 +8,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,7 +18,9 @@ import vn.edu.hust.homestay.common.response.PageMeta;
 import vn.edu.hust.homestay.common.response.PagedResult;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestApproveResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse;
+import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestRejectResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse;
+import vn.edu.hust.homestay.pricing.dto.RejectPriceRuleChangeRequestRequest;
 import vn.edu.hust.homestay.pricing.service.DirectorPriceRuleChangeRequestService;
 
 import java.util.List;
@@ -27,6 +30,7 @@ import java.util.List;
  * - API-DIR-PRICE-01: GET  /api/v1/director/price-rule-change-requests
  * - API-DIR-PRICE-02: GET  /api/v1/director/price-rule-change-requests/{requestId}
  * - API-DIR-PRICE-03: POST /api/v1/director/price-rule-change-requests/{requestId}/approve
+ * - API-DIR-PRICE-04: POST /api/v1/director/price-rule-change-requests/{requestId}/reject
  */
 @RestController
 @RequestMapping("/api/v1/director/price-rule-change-requests")
@@ -94,6 +98,22 @@ public class DirectorPriceRuleChangeRequestController {
     ) {
         DirectorPriceRuleChangeRequestApproveResponse response =
                 directorPriceRequestService.approveChangeRequest(principal, requestId);
+        return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * API-DIR-PRICE-04: Từ chối yêu cầu thay đổi quy tắc giá.
+     * Bắt buộc cung cấp lý do từ chối; chuyển yêu cầu sang REJECTED và giữ nguyên bảng price_rules hiện hành.
+     */
+    @PostMapping("/{requestId}/reject")
+    @Operation(summary = "API-DIR-PRICE-04: Từ chối yêu cầu thay đổi quy tắc giá")
+    public ResponseEntity<ApiResponse<DirectorPriceRuleChangeRequestRejectResponse>> rejectChangeRequest(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long requestId,
+            @RequestBody(required = false) RejectPriceRuleChangeRequestRequest body
+    ) {
+        DirectorPriceRuleChangeRequestRejectResponse response =
+                directorPriceRequestService.rejectChangeRequest(principal, requestId, body);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

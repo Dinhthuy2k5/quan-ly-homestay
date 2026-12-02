@@ -32,12 +32,14 @@ import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResp
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse.HomestayScopeDetail;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse.PeerPriceBenchmark;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse.RoomDetailContext;
+import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestRejectResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse.CurrentRuleSummary;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse.HomestayScopeSummary;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse.PriceComparisonSummary;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse.RoomSummary;
 import vn.edu.hust.homestay.pricing.dto.ProposedRuleDto;
+import vn.edu.hust.homestay.pricing.dto.RejectPriceRuleChangeRequestRequest;
 import vn.edu.hust.homestay.pricing.entity.PriceRule;
 import vn.edu.hust.homestay.pricing.entity.PriceRule.AdjustType;
 import vn.edu.hust.homestay.pricing.entity.PriceRule.RuleType;
@@ -74,6 +76,7 @@ import java.util.stream.Collectors;
 
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.MAX_PAGE_SIZE;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.MIN_PAGE_SIZE;
+import static vn.edu.hust.homestay.common.constant.ValidationConstants.PRICE_REQUEST_REJECTION_REASON_MAX_LENGTH;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.PRICE_RULE_NAME_MAX_LENGTH;
 
 /**
@@ -84,6 +87,7 @@ import static vn.edu.hust.homestay.common.constant.ValidationConstants.PRICE_RUL
  *   cùng hạng/cơ sở và danh sách quy tắc đang hiệu lực.
  * - API-DIR-PRICE-03: Phê duyệt yêu cầu thay đổi giá (chuyển APPROVED và áp dụng CREATE/UPDATE/DEACTIVATE
  *   vào bảng price_rules trong cùng một transaction).
+ * - API-DIR-PRICE-04: Từ chối yêu cầu thay đổi giá (bắt buộc nhập lý do, chuyển REJECTED và không sửa price_rules).
  */
 @Service
 public class DirectorPriceRuleChangeRequestService {
@@ -621,12 +625,7 @@ public class DirectorPriceRuleChangeRequestService {
         changeRequestRepository.saveAndFlush(row);
 
         // Họ tên Giám đốc phê duyệt trả kèm để hiển thị rõ trên giao diện
-        String reviewerName = trimToNull(principal.getFullName());
-        if (reviewerName == null) {
-            reviewerName = userRepository.findById(principal.getId())
-                    .map(User::getFullName)
-                    .orElse(null);
-        }
+        String reviewerName = resolveReviewerName(principal);
 
         PriceRule appliedRule = applyResult.appliedRule();
         return new DirectorPriceRuleChangeRequestApproveResponse(
@@ -640,6 +639,86 @@ public class DirectorPriceRuleChangeRequestService {
                 appliedRule.getStatus(),
                 applyResult.replacedRuleId()
         );
+    }
+
+    /**
+     * API-DIR-PRICE-04: Từ chối yêu cầu thay đổi quy tắc giá.
+     * - Bắt buộc cung cấp lý do từ chối hợp lệ (không rỗng, tối đa 255 ký tự).
+     * - Khóa ghi bản ghi yêu cầu (FOR UPDATE), xác nhận đang ở trạng thái PENDING_APPROVAL.
+     * - Chuyển yêu cầu sang REJECTED, ghi nhận reviewed_by, reviewed_at và rejection_reason;
+     *   tuyệt đối không thay đổi bảng price_rules đang áp dụng.
+     */
+    @Transactional
+    public DirectorPriceRuleChangeRequestRejectResponse rejectChangeRequest(
+            UserPrincipal principal,
+            Long requestId,
+            RejectPriceRuleChangeRequestRequest body
+    ) {
+        if (principal == null || principal.getId() == null) {
+            throw BusinessException.unauthorized("UNAUTHORIZED", "Vui lòng đăng nhập bằng tài khoản Giám đốc");
+        }
+        if (requestId == null || requestId <= 0) {
+            throw BusinessException.notFound("PRICE_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu thay đổi quy tắc giá");
+        }
+
+        // Lý do từ chối đã cắt khoảng trắng hai đầu (bắt buộc không rỗng và tối đa 255 ký tự)
+        String normalizedReason = body == null ? null : trimToNull(body.reason());
+        if (normalizedReason == null) {
+            throw BusinessException.badRequest(
+                    "REJECTION_REASON_REQUIRED",
+                    "Vui lòng nhập lý do từ chối yêu cầu thay đổi giá"
+            );
+        }
+        if (normalizedReason.length() > PRICE_REQUEST_REJECTION_REASON_MAX_LENGTH) {
+            throw BusinessException.badRequest(
+                    "VALIDATION_ERROR",
+                    "Lý do từ chối không được vượt quá " + PRICE_REQUEST_REJECTION_REASON_MAX_LENGTH + " ký tự"
+            );
+        }
+
+        // Khóa ghi yêu cầu thay đổi giá để ngăn xử lý trùng (duyệt/từ chối song song)
+        PriceRuleChangeRequest row = changeRequestRepository.findByIdForUpdate(requestId)
+                .orElseThrow(() -> BusinessException.notFound(
+                        "PRICE_REQUEST_NOT_FOUND",
+                        "Không tìm thấy yêu cầu thay đổi quy tắc giá"
+                ));
+
+        if (row.getStatus() != Status.PENDING_APPROVAL) {
+            throw BusinessException.conflict(
+                    "PRICE_REQUEST_ALREADY_REVIEWED",
+                    "Yêu cầu thay đổi giá này đã được xử lý trước đó"
+            );
+        }
+
+        // Mốc UTC hiện tại ghi nhận thời điểm từ chối (không đụng tới bảng price_rules)
+        Instant now = Instant.now();
+        row.setStatus(Status.REJECTED);
+        row.setReviewedBy(principal.getId());
+        row.setReviewedAt(now);
+        row.setRejectionReason(normalizedReason);
+        changeRequestRepository.saveAndFlush(row);
+
+        String reviewerName = resolveReviewerName(principal);
+        return new DirectorPriceRuleChangeRequestRejectResponse(
+                row.getId(),
+                row.getStatus(),
+                row.getRequestType(),
+                row.getReviewedBy(),
+                reviewerName,
+                row.getReviewedAt(),
+                row.getRejectionReason()
+        );
+    }
+
+    /** Lấy họ tên Giám đốc xử lý yêu cầu từ principal (fallback truy vấn DB nếu thiếu). */
+    private String resolveReviewerName(UserPrincipal principal) {
+        String reviewerName = trimToNull(principal.getFullName());
+        if (reviewerName != null) {
+            return reviewerName;
+        }
+        return userRepository.findById(principal.getId())
+                .map(User::getFullName)
+                .orElse(null);
     }
 
     /**

@@ -31,6 +31,7 @@ public final class ValidationConstants {
 
     // --- QUY TẮC GIÁ ---
     public static final int PRICE_RULE_NAME_MAX_LENGTH = 100;
+    public static final int PRICE_REQUEST_REJECTION_REASON_MAX_LENGTH = 255;
 
     // --- DỊCH VỤ & ĐẶT DỊCH VỤ ---
     public static final int SERVICE_CATEGORY_NAME_MAX_LENGTH = 100;

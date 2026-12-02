@@ -145,3 +145,14 @@ export async function approveDirectorPriceRequestApi(requestId) {
   const res = await apiClient.post(`/director/price-rule-change-requests/${requestId}/approve`);
   return res.data?.data || null;
 }
+
+/**
+ * API-DIR-PRICE-04 (POST): Từ chối yêu cầu thay đổi quy tắc giá kèm lý do bắt buộc.
+ * Không làm thay đổi quy tắc giá đang áp dụng trong bảng price_rules.
+ */
+export async function rejectDirectorPriceRequestApi(requestId, reason) {
+  const res = await apiClient.post(`/director/price-rule-change-requests/${requestId}/reject`, {
+    reason: reason?.trim() ?? '',
+  });
+  return res.data?.data || null;
+}

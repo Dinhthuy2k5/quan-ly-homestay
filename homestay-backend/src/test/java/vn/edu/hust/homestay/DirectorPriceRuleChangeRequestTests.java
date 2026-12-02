@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -48,14 +49,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Kiểm thử tích hợp cho API-DIR-PRICE-01 (danh sách), API-DIR-PRICE-02 (chi tiết)
- * và API-DIR-PRICE-03 (phê duyệt) yêu cầu thay đổi quy tắc giá của Giám đốc.
+ * Kiểm thử tích hợp cho API-DIR-PRICE-01 (danh sách), API-DIR-PRICE-02 (chi tiết),
+ * API-DIR-PRICE-03 (phê duyệt) và API-DIR-PRICE-04 (từ chối) yêu cầu thay đổi quy tắc giá của Giám đốc.
  */
 @SpringBootTest
 @Transactional
@@ -1401,6 +1403,273 @@ class DirectorPriceRuleChangeRequestTests {
         for (String forbiddenToken : new String[]{adminToken, managerToken, customerToken}) {
             mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", crossHomestayReq.getId())
                             .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-04: từ chối yêu cầu CREATE / UPDATE / DEACTIVATE ghi nhận lý do, người duyệt và tuyệt đối không sửa price_rules")
+    void rejectsPendingCreateUpdateDeactivateWithoutMutatingPriceRules() throws Exception {
+        // 1. Từ chối yêu cầu CREATE BASE (cắt khoảng trắng 2 đầu của reason) → không tạo bản ghi price_rules mới
+        PriceRuleChangeRequest createReq = createChangeRequest(
+                homestay1.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Giá cơ bản đề xuất bị từ chối",
+                  "basePrice": 2500000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-12-01T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", createReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "  Cần điều chỉnh mức tăng giá cho phù hợp mặt bằng  " }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.meta").doesNotExist())
+                .andExpect(jsonPath("$.data.requestId", is(createReq.getId().intValue())))
+                .andExpect(jsonPath("$.data.status", is("REJECTED")))
+                .andExpect(jsonPath("$.data.requestType", is("CREATE")))
+                .andExpect(jsonPath("$.data.reviewedBy", is(director.getId().intValue())))
+                .andExpect(jsonPath("$.data.reviewedByName", is(director.getFullName())))
+                .andExpect(jsonPath("$.data.reviewedAt", notNullValue()))
+                .andExpect(jsonPath("$.data.rejectionReason", is("Cần điều chỉnh mức tăng giá cho phù hợp mặt bằng")));
+
+        PriceRuleChangeRequest persistedCreateReq = changeRequestRepository.findById(createReq.getId()).orElseThrow();
+        assertEquals(Status.REJECTED, persistedCreateReq.getStatus());
+        assertEquals(director.getId(), persistedCreateReq.getReviewedBy());
+        assertNotNull(persistedCreateReq.getReviewedAt());
+        assertEquals("Cần điều chỉnh mức tăng giá cho phù hợp mặt bằng", persistedCreateReq.getRejectionReason());
+        assertTrue(
+                priceRuleRepository.findByRoomIdAndRuleTypeAndStatus(
+                        room1.getId(), RuleType.BASE, PriceRule.Status.ACTIVE
+                ).isEmpty(),
+                "Từ chối CREATE BASE không được phép tạo bản ghi trong price_rules"
+        );
+
+        // Kiểm tra lại API-DIR-PRICE-02 sau khi từ chối: phản ánh REJECTED, lý do từ chối và không dựng priceComparison
+        mockMvc.perform(get("/api/v1/director/price-rule-change-requests/{id}", createReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("REJECTED")))
+                .andExpect(jsonPath("$.data.reviewedByName", is(director.getFullName())))
+                .andExpect(jsonPath("$.data.rejectionReason", is("Cần điều chỉnh mức tăng giá cho phù hợp mặt bằng")))
+                .andExpect(jsonPath("$.data.priceComparison", nullValue()));
+
+        // 2. Từ chối yêu cầu UPDATE ADJUSTMENT → giữ nguyên toàn bộ thuộc tính của existingAdjustmentRule
+        String originalName = existingAdjustmentRule.getName();
+        Long originalAdjustValue = existingAdjustmentRule.getAdjustValue();
+        Short originalPriority = existingAdjustmentRule.getPriority();
+
+        PriceRuleChangeRequest updateReq = createChangeRequest(
+                homestay1.getId(),
+                existingAdjustmentRule.getId(),
+                RequestType.UPDATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Phụ thu tăng gấp 3",
+                  "adjustType": "PERCENT",
+                  "adjustValue": 90,
+                  "priority": 30
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-12-02T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", updateReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "Mức phụ thu +90% quá cao" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("REJECTED")))
+                .andExpect(jsonPath("$.data.requestType", is("UPDATE")))
+                .andExpect(jsonPath("$.data.rejectionReason", is("Mức phụ thu +90% quá cao")));
+
+        PriceRule unchangedAfterUpdateReject = priceRuleRepository.findById(existingAdjustmentRule.getId()).orElseThrow();
+        assertEquals(originalName, unchangedAfterUpdateReject.getName());
+        assertEquals(originalAdjustValue, unchangedAfterUpdateReject.getAdjustValue());
+        assertEquals(originalPriority, unchangedAfterUpdateReject.getPriority());
+        assertEquals(PriceRule.Status.ACTIVE, unchangedAfterUpdateReject.getStatus());
+
+        // 3. Từ chối yêu cầu DEACTIVATE ADJUSTMENT → quy tắc gốc vẫn giữ nguyên ACTIVE
+        PriceRuleChangeRequest deactivateReq = createChangeRequest(
+                homestay1.getId(),
+                existingAdjustmentRule.getId(),
+                RequestType.DEACTIVATE,
+                """
+                { "action": "DEACTIVATE" }
+                """,
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-12-03T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", deactivateReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "Tiếp tục giữ phụ thu cuối tuần mùa cao điểm" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("REJECTED")))
+                .andExpect(jsonPath("$.data.requestType", is("DEACTIVATE")));
+
+        assertEquals(
+                PriceRule.Status.ACTIVE,
+                priceRuleRepository.findById(existingAdjustmentRule.getId()).orElseThrow().getStatus()
+        );
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-04: kiểm tra REJECTION_REASON_REQUIRED (400), quá 255 ký tự (400), đã xử lý (409), 404 và RBAC (401/403)")
+    void validatesRejectionReasonAlreadyReviewedNotFoundAndRbac() throws Exception {
+        PriceRuleChangeRequest pendingReq = createChangeRequest(
+                homestay1.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Giá chờ kiểm thử từ chối",
+                  "basePrice": 900000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-12-10T08:00:00Z"),
+                null, null, null
+        );
+
+        // 1. Không gửi body / JSON rỗng / reason toàn khoảng trắng → 400 REJECTION_REASON_REQUIRED
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("REJECTION_REASON_REQUIRED")));
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("REJECTION_REASON_REQUIRED")));
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "    " }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("REJECTION_REASON_REQUIRED")));
+
+        // 2. Lý do vượt quá 255 ký tự → 400 VALIDATION_ERROR
+        String tooLongReason = "L".repeat(256);
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"" + tooLongReason + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // Yêu cầu vẫn còn PENDING_APPROVAL sau các lỗi 400
+        assertEquals(Status.PENDING_APPROVAL, changeRequestRepository.findById(pendingReq.getId()).orElseThrow().getStatus());
+
+        // 3. Từ chối thành công lần 1, sau đó từ chối lặp lần 2 → 409 PRICE_REQUEST_ALREADY_REVIEWED và giữ lý do cũ
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "Lý do từ chối ban đầu" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("REJECTED")));
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "Cố ghi đè lý do" }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_REQUEST_ALREADY_REVIEWED")));
+        assertEquals("Lý do từ chối ban đầu", changeRequestRepository.findById(pendingReq.getId()).orElseThrow().getRejectionReason());
+
+        // 4. Từ chối yêu cầu đã APPROVED → 409 PRICE_REQUEST_ALREADY_REVIEWED
+        PriceRuleChangeRequest approvedReq = createChangeRequest(
+                homestay1.getId(),
+                existingAdjustmentRule.getId(),
+                RequestType.UPDATE,
+                """
+                { "adjustValue": 18, "priority": 10 }
+                """,
+                Status.APPROVED,
+                manager1.getId(),
+                Instant.parse("2048-12-11T08:00:00Z"),
+                director.getId(),
+                Instant.parse("2048-12-11T09:00:00Z"),
+                null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", approvedReq.getId())
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "Đã duyệt rồi không thể từ chối" }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_REQUEST_ALREADY_REVIEWED")));
+        assertEquals(Status.APPROVED, changeRequestRepository.findById(approvedReq.getId()).orElseThrow().getStatus());
+
+        // 5. Không tìm thấy requestId → 404 PRICE_REQUEST_NOT_FOUND
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", 999999999L)
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "reason": "Không tồn tại" }
+                                """))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("PRICE_REQUEST_NOT_FOUND")));
+
+        // 6. RBAC: chưa đăng nhập / LOCKED → 401; ADMIN / MANAGER / CUSTOMER → 403
+        String validBody = """
+                { "reason": "Kiểm tra phân quyền" }
+                """;
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                        .header("Authorization", "Bearer " + lockedDirectorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isUnauthorized());
+
+        for (String forbiddenToken : new String[]{adminToken, managerToken, customerToken}) {
+            mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/reject", pendingReq.getId())
+                            .header("Authorization", "Bearer " + forbiddenToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validBody))
                     .andExpect(status().isForbidden());
         }
     }

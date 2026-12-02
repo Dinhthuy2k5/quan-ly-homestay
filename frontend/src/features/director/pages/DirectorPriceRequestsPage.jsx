@@ -374,17 +374,17 @@ export function DirectorPriceRequestsPage() {
   const [page, setPage] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
 
-  // Yêu cầu đang mở trong ngăn kéo chi tiết (API-DIR-PRICE-02 / 03)
+  // Yêu cầu đang mở trong ngăn kéo chi tiết (API-DIR-PRICE-02 / 03 / 04)
   const [selectedRequestId, setSelectedRequestId] = useState(null);
-  // Thông báo thành công sau khi phê duyệt yêu cầu giá (API-DIR-PRICE-03)
-  const [approvalFeedback, setApprovalFeedback] = useState(null);
+  // Thông báo kết quả sau khi phê duyệt hoặc từ chối yêu cầu giá (API-DIR-PRICE-03 / 04)
+  const [actionFeedback, setActionFeedback] = useState(null);
 
-  // Tự ẩn banner thông báo phê duyệt sau 6,5 giây
+  // Tự ẩn banner thông báo xử lý sau 6,5 giây
   useEffect(() => {
-    if (!approvalFeedback) return undefined;
-    const timer = window.setTimeout(() => setApprovalFeedback(null), 6500);
+    if (!actionFeedback) return undefined;
+    const timer = window.setTimeout(() => setActionFeedback(null), 6500);
     return () => window.clearTimeout(timer);
-  }, [approvalFeedback]);
+  }, [actionFeedback]);
 
   // 1. Tải danh sách cơ sở homestay phục vụ dropdown lọc
   useEffect(() => {
@@ -503,6 +503,15 @@ export function DirectorPriceRequestsPage() {
     setPage(0);
   };
 
+  const refreshAfterReview = () => {
+    setSelectedRequestId(null);
+    // Nếu đang lọc PENDING_APPROVAL ở trang > 0 và vừa xử lý bản ghi cuối cùng trên trang thì lùi về trang trước
+    if (statusFilter === 'PENDING_APPROVAL' && requests.length <= 1 && page > 0) {
+      setPage((prev) => Math.max(0, prev - 1));
+    }
+    setReloadKey((v) => v + 1);
+  };
+
   const handleRequestApproved = (result, detail) => {
     const reqId = result?.requestId ?? detail?.id;
     const appliedRuleId = result?.appliedRuleId;
@@ -522,17 +531,27 @@ export function DirectorPriceRequestsPage() {
       ? ` · ${detail.homestayName}${detail.roomName ? ` — ${detail.roomName}` : ''}`
       : '';
 
-    setApprovalFeedback({
+    setActionFeedback({
+      tone: 'approved',
       requestId: reqId,
       message: `Đã phê duyệt yêu cầu #${reqId}: ${actionSummary}${scopeSuffix}.`,
     });
-    setSelectedRequestId(null);
+    refreshAfterReview();
+  };
 
-    // Nếu đang lọc PENDING_APPROVAL ở trang > 0 và vừa duyệt bản ghi cuối cùng trên trang thì lùi về trang trước
-    if (statusFilter === 'PENDING_APPROVAL' && requests.length <= 1 && page > 0) {
-      setPage((prev) => Math.max(0, prev - 1));
-    }
-    setReloadKey((v) => v + 1);
+  const handleRequestRejected = (result, detail) => {
+    const reqId = result?.requestId ?? detail?.id;
+    const reasonText = result?.rejectionReason ? ` Lý do: "${result.rejectionReason}".` : '';
+    const scopeSuffix = detail?.homestayName
+      ? ` (${detail.homestayName}${detail.roomName ? ` — ${detail.roomName}` : ''})`
+      : '';
+
+    setActionFeedback({
+      tone: 'rejected',
+      requestId: reqId,
+      message: `Đã từ chối yêu cầu #${reqId}${scopeSuffix} — bảng giá hiện hành được giữ nguyên.${reasonText}`,
+    });
+    refreshAfterReview();
   };
 
   return (
@@ -777,31 +796,47 @@ export function DirectorPriceRequestsPage() {
         </form>
       </section>
 
-      {/* ── Banner phê duyệt thành công (API-DIR-PRICE-03) ── */}
-      {approvalFeedback && (
+      {/* ── Banner kết quả xử lý (API-DIR-PRICE-03 / 04) ── */}
+      {actionFeedback && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm text-emerald-900"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-sm ${
+            actionFeedback.tone === 'rejected'
+              ? 'border-rose-200 bg-rose-50 text-rose-900'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
         >
           <span className="flex items-center gap-2 font-medium">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-            <span>{approvalFeedback.message}</span>
+            {actionFeedback.tone === 'rejected' ? (
+              <XCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            )}
+            <span>{actionFeedback.message}</span>
           </span>
           <div className="flex items-center gap-2">
-            {approvalFeedback.requestId != null && (
+            {actionFeedback.requestId != null && (
               <button
                 type="button"
-                onClick={() => setSelectedRequestId(approvalFeedback.requestId)}
-                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100/60 cursor-pointer"
+                onClick={() => setSelectedRequestId(actionFeedback.requestId)}
+                className={`rounded-lg border bg-white px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  actionFeedback.tone === 'rejected'
+                    ? 'border-rose-300 text-rose-800 hover:bg-rose-100/60'
+                    : 'border-emerald-300 text-emerald-800 hover:bg-emerald-100/60'
+                }`}
               >
                 Xem lại chi tiết
               </button>
             )}
             <button
               type="button"
-              onClick={() => setApprovalFeedback(null)}
-              aria-label="Đóng thông báo phê duyệt"
-              className="grid h-7 w-7 place-items-center rounded-lg text-emerald-700 transition hover:bg-emerald-100 cursor-pointer"
+              onClick={() => setActionFeedback(null)}
+              aria-label="Đóng thông báo xử lý"
+              className={`grid h-7 w-7 place-items-center rounded-lg transition cursor-pointer ${
+                actionFeedback.tone === 'rejected'
+                  ? 'text-rose-700 hover:bg-rose-100'
+                  : 'text-emerald-700 hover:bg-emerald-100'
+              }`}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -1072,13 +1107,14 @@ export function DirectorPriceRequestsPage() {
         )}
       </section>
 
-      {/* Ngăn kéo xem chi tiết & phê duyệt yêu cầu giá (API-DIR-PRICE-02 / 03) */}
+      {/* Ngăn kéo xem chi tiết, phê duyệt & từ chối yêu cầu giá (API-DIR-PRICE-02 / 03 / 04) */}
       {selectedRequestId != null && (
         <PriceRequestDetailDrawer
           key={selectedRequestId}
           requestId={selectedRequestId}
           onClose={() => setSelectedRequestId(null)}
           onApproved={handleRequestApproved}
+          onRejected={handleRequestRejected}
           onStaleState={() => setReloadKey((v) => v + 1)}
         />
       )}

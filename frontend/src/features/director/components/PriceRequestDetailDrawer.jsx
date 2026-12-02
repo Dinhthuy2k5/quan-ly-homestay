@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -21,6 +21,7 @@ import {
 import {
   approveDirectorPriceRequestApi,
   getDirectorPriceRequestDetailApi,
+  rejectDirectorPriceRequestApi,
 } from '../api';
 import { fileUrl } from '../../../lib/api/client';
 import { getAmenityMeta } from '../../../lib/amenities';
@@ -243,29 +244,54 @@ function buildApproveImpactSummary(detail) {
   } cho ${scopeLabel}.`;
 }
 
+const REJECTION_REASON_MAX_LENGTH = 255;
+
+const QUICK_REJECTION_REASONS = [
+  'Mức giá đề xuất chưa phù hợp mặt bằng hiện tại',
+  'Cần điều chỉnh độ ưu tiên hoặc thời gian hiệu lực',
+  'Cần bổ sung căn cứ điều chỉnh giá trước khi áp dụng',
+];
+
 /**
  * Ngăn kéo trượt ngang bên phải hiển thị chi tiết yêu cầu phê duyệt quy tắc giá (API-DIR-PRICE-02)
- * và thao tác Phê duyệt có xác nhận hai bước (API-DIR-PRICE-03).
+ * cùng thao tác Phê duyệt (API-DIR-PRICE-03) và Từ chối có lý do (API-DIR-PRICE-04).
  */
-export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onStaleState }) {
+export function PriceRequestDetailDrawer({
+  requestId,
+  onClose,
+  onApproved,
+  onRejected,
+  onStaleState,
+}) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
 
-  // Trạng thái hộp xác nhận & thực thi API-DIR-PRICE-03
-  const [confirmingApprove, setConfirmingApprove] = useState(false);
-  const [approving, setApproving] = useState(false);
-  const [approveError, setApproveError] = useState('');
+  // Trạng thái hộp xác nhận & thực thi API-DIR-PRICE-03 (Phê duyệt) / API-DIR-PRICE-04 (Từ chối)
+  const [activeAction, setActiveAction] = useState('none'); // 'none' | 'approve' | 'reject'
+  const [submittingAction, setSubmittingAction] = useState(null); // null | 'approve' | 'reject'
+  const [actionError, setActionError] = useState('');
   const [staleStatusConflict, setStaleStatusConflict] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const rejectTextareaRef = useRef(null);
 
-  // Đóng bằng phím Escape (ưu tiên thoát bước xác nhận trước, chặn khi đang gửi request) và khóa cuộn nền
+  const isSubmitting = submittingAction !== null;
+
+  // Tự động focus vào ô nhập lý do khi mở khung Từ chối
+  useEffect(() => {
+    if (activeAction === 'reject' && rejectTextareaRef.current) {
+      rejectTextareaRef.current.focus();
+    }
+  }, [activeAction]);
+
+  // Đóng bằng phím Escape (ưu tiên thoát khung xác nhận trước, chặn khi đang gửi request) và khóa cuộn nền
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.key !== 'Escape' || approving) return;
-      if (confirmingApprove) {
-        setConfirmingApprove(false);
-        setApproveError('');
+      if (event.key !== 'Escape' || isSubmitting) return;
+      if (activeAction !== 'none') {
+        setActiveAction('none');
+        setActionError('');
         setStaleStatusConflict(false);
         return;
       }
@@ -278,7 +304,7 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClose, approving, confirmingApprove]);
+  }, [onClose, isSubmitting, activeAction]);
 
   // Gọi API-DIR-PRICE-02 lấy chi tiết yêu cầu
   useEffect(() => {
@@ -289,9 +315,10 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
     async function fetchDetail() {
       setLoading(true);
       setError('');
-      setConfirmingApprove(false);
-      setApproveError('');
+      setActiveAction('none');
+      setActionError('');
       setStaleStatusConflict(false);
+      setRejectReason('');
       try {
         const data = await getDirectorPriceRequestDetailApi(requestId, { signal });
         if (!signal.aborted) {
@@ -313,21 +340,21 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
   }, [requestId, reloadTick]);
 
   const handleConfirmApprove = async () => {
-    if (!detail || approving) return;
-    setApproving(true);
-    setApproveError('');
+    if (!detail || isSubmitting) return;
+    setSubmittingAction('approve');
+    setActionError('');
     setStaleStatusConflict(false);
     try {
       const result = await approveDirectorPriceRequestApi(detail.id);
       if (onApproved) {
         onApproved(result, detail);
       } else {
-        setConfirmingApprove(false);
+        setActiveAction('none');
         setReloadTick((v) => v + 1);
       }
     } catch (err) {
       const code = err.response?.data?.error?.code;
-      setApproveError(getErrorMessage(err) || 'Không thể phê duyệt yêu cầu thay đổi giá.');
+      setActionError(getErrorMessage(err) || 'Không thể phê duyệt yêu cầu thay đổi giá.');
       if (code === 'PRICE_REQUEST_ALREADY_REVIEWED') {
         setStaleStatusConflict(true);
         if (onStaleState) {
@@ -335,7 +362,49 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
         }
       }
     } finally {
-      setApproving(false);
+      setSubmittingAction(null);
+    }
+  };
+
+  const handleConfirmReject = async (event) => {
+    event.preventDefault();
+    if (!detail || isSubmitting) return;
+
+    const trimmedReason = rejectReason.trim();
+    if (!trimmedReason) {
+      setActionError('Vui lòng nhập lý do từ chối yêu cầu thay đổi giá.');
+      rejectTextareaRef.current?.focus();
+      return;
+    }
+    if (trimmedReason.length > REJECTION_REASON_MAX_LENGTH) {
+      setActionError(`Lý do từ chối không được vượt quá ${REJECTION_REASON_MAX_LENGTH} ký tự.`);
+      rejectTextareaRef.current?.focus();
+      return;
+    }
+
+    setSubmittingAction('reject');
+    setActionError('');
+    setStaleStatusConflict(false);
+    try {
+      const result = await rejectDirectorPriceRequestApi(detail.id, trimmedReason);
+      if (onRejected) {
+        onRejected(result, detail);
+      } else {
+        setActiveAction('none');
+        setRejectReason('');
+        setReloadTick((v) => v + 1);
+      }
+    } catch (err) {
+      const code = err.response?.data?.error?.code;
+      setActionError(getErrorMessage(err) || 'Không thể từ chối yêu cầu thay đổi giá.');
+      if (code === 'PRICE_REQUEST_ALREADY_REVIEWED') {
+        setStaleStatusConflict(true);
+        if (onStaleState) {
+          onStaleState();
+        }
+      }
+    } finally {
+      setSubmittingAction(null);
     }
   };
 
@@ -360,14 +429,14 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
   );
   const diffRows = detail ? buildDiffRows(detail) : [];
   const cmp = detail?.priceComparison || null;
-  const canApprove = Boolean(!loading && !error && detail && detail.status === 'PENDING_APPROVAL');
-  const approveImpactSummary = canApprove ? buildApproveImpactSummary(detail) : '';
+  const canReview = Boolean(!loading && !error && detail && detail.status === 'PENDING_APPROVAL');
+  const approveImpactSummary = canReview ? buildApproveImpactSummary(detail) : '';
 
   return (
     <div
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !approving) onClose();
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
       className="fixed inset-0 z-[var(--z-modal)] flex justify-end bg-black/40 backdrop-blur-[2px]"
     >
@@ -432,7 +501,7 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
           <button
             type="button"
             onClick={onClose}
-            disabled={approving}
+            disabled={isSubmitting}
             aria-label="Đóng chi tiết yêu cầu"
             className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-[var(--color-border)] text-[var(--color-muted)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] disabled:opacity-40 cursor-pointer"
           >
@@ -960,8 +1029,8 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
           ) : null}
         </div>
 
-        {/* ── Sticky Footer & Xác nhận phê duyệt (API-DIR-PRICE-03) ── */}
-        {canApprove && confirmingApprove ? (
+        {/* ── Sticky Footer & Xác nhận Phê duyệt (API-DIR-PRICE-03) / Từ chối (API-DIR-PRICE-04) ── */}
+        {canReview && activeAction === 'approve' ? (
           <footer
             aria-label="Xác nhận phê duyệt yêu cầu thay đổi giá"
             className="border-t border-emerald-200 bg-emerald-50/70 px-6 py-4 space-y-3"
@@ -980,14 +1049,14 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
               </p>
             </div>
 
-            {approveError && (
+            {actionError && (
               <div
                 role="alert"
                 className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 space-y-2"
               >
                 <div className="flex items-start gap-2">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-                  <p className="leading-relaxed">{approveError}</p>
+                  <p className="leading-relaxed">{actionError}</p>
                 </div>
                 {staleStatusConflict && (
                   <button
@@ -1006,11 +1075,11 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
               <button
                 type="button"
                 onClick={() => {
-                  setConfirmingApprove(false);
-                  setApproveError('');
+                  setActiveAction('none');
+                  setActionError('');
                   setStaleStatusConflict(false);
                 }}
-                disabled={approving}
+                disabled={isSubmitting}
                 className="min-h-9 rounded-xl border border-[var(--color-border-strong)] bg-white px-4 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] disabled:opacity-50 cursor-pointer"
               >
                 Quay lại
@@ -1018,10 +1087,10 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
               <button
                 type="button"
                 onClick={handleConfirmApprove}
-                disabled={approving}
+                disabled={isSubmitting}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
               >
-                {approving ? (
+                {submittingAction === 'approve' ? (
                   <>
                     <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     <span>Đang phê duyệt...</span>
@@ -1034,6 +1103,127 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
                 )}
               </button>
             </div>
+          </footer>
+        ) : canReview && activeAction === 'reject' ? (
+          <footer
+            aria-label="Xác nhận từ chối yêu cầu thay đổi giá"
+            className="border-t border-rose-200 bg-rose-50/70 px-6 py-4"
+          >
+            <form onSubmit={handleConfirmReject} className="space-y-3" noValidate>
+              <div className="space-y-1">
+                <p className="inline-flex items-center gap-1.5 text-sm font-bold text-rose-900">
+                  <XCircle className="h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
+                  <span>Xác nhận từ chối yêu cầu #{detail.id}</span>
+                </p>
+                <p className="text-xs leading-relaxed text-rose-950/85">
+                  Yêu cầu sẽ chuyển sang trạng thái <strong>Đã từ chối</strong> và không làm thay đổi bảng giá hiện hành của cơ sở.
+                </p>
+              </div>
+
+              {/* Gợi ý nhanh lý do thường dùng */}
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_REJECTION_REASONS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setRejectReason(preset);
+                      if (actionError) setActionError('');
+                    }}
+                    disabled={isSubmitting}
+                    className="rounded-full border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-800 transition hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              {/* Ô nhập lý do từ chối bắt buộc (tối đa 255 ký tự) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label htmlFor="price-request-reject-reason" className="font-semibold text-rose-950">
+                    Lý do từ chối <span className="text-rose-600">*</span>
+                  </label>
+                  <span
+                    className={`text-[11px] tabular-nums ${
+                      rejectReason.trim().length > REJECTION_REASON_MAX_LENGTH
+                        ? 'font-bold text-rose-700'
+                        : 'text-rose-900/65'
+                    }`}
+                  >
+                    {rejectReason.trim().length}/{REJECTION_REASON_MAX_LENGTH}
+                  </span>
+                </div>
+                <textarea
+                  id="price-request-reject-reason"
+                  ref={rejectTextareaRef}
+                  rows={3}
+                  maxLength={REJECTION_REASON_MAX_LENGTH}
+                  value={rejectReason}
+                  onChange={(e) => {
+                    setRejectReason(e.target.value);
+                    if (actionError) setActionError('');
+                  }}
+                  disabled={isSubmitting}
+                  placeholder="Nhập lý do từ chối để Quản lý cơ sở điều chỉnh lại đề xuất..."
+                  className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs text-[var(--color-ink)] placeholder:text-[var(--color-muted)] outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-200 disabled:opacity-60"
+                />
+              </div>
+
+              {actionError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-300 bg-white px-3.5 py-2.5 text-xs text-rose-800 space-y-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+                    <p className="leading-relaxed">{actionError}</p>
+                  </div>
+                  {staleStatusConflict && (
+                    <button
+                      type="button"
+                      onClick={() => setReloadTick((v) => v + 1)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      <span>Tải lại trạng thái mới nhất</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveAction('none');
+                    setActionError('');
+                    setStaleStatusConflict(false);
+                  }}
+                  disabled={isSubmitting}
+                  className="min-h-9 rounded-xl border border-[var(--color-border-strong)] bg-white px-4 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] disabled:opacity-50 cursor-pointer"
+                >
+                  Quay lại
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {submittingAction === 'reject' ? (
+                    <>
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>Đang từ chối...</span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Xác nhận từ chối</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </footer>
         ) : (
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface-soft)]/50 px-6 py-3.5">
@@ -1049,19 +1239,33 @@ export function PriceRequestDetailDrawer({ requestId, onClose, onApproved, onSta
               >
                 Đóng
               </button>
-              {canApprove && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setApproveError('');
-                    setStaleStatusConflict(false);
-                    setConfirmingApprove(true);
-                  }}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 cursor-pointer"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Phê duyệt</span>
-                </button>
+              {canReview && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError('');
+                      setStaleStatusConflict(false);
+                      setActiveAction('reject');
+                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-rose-300 bg-white px-4 text-xs font-bold text-rose-700 transition hover:bg-rose-50 cursor-pointer"
+                  >
+                    <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Từ chối</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError('');
+                      setStaleStatusConflict(false);
+                      setActiveAction('approve');
+                    }}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Phê duyệt</span>
+                  </button>
+                </>
               )}
             </div>
           </footer>
