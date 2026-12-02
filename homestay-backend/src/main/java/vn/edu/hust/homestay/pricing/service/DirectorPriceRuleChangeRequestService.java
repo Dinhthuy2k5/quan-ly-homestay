@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.repository.UserRepository;
+import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import vn.edu.hust.homestay.common.response.PagedResult;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
@@ -24,6 +25,7 @@ import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
 import vn.edu.hust.homestay.media.entity.Media;
 import vn.edu.hust.homestay.media.entity.Media.OwnerType;
 import vn.edu.hust.homestay.media.repository.MediaRepository;
+import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestApproveResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse.ActiveRuleItem;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse.AffectedRoomPreview;
@@ -57,6 +59,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -71,6 +74,7 @@ import java.util.stream.Collectors;
 
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.MAX_PAGE_SIZE;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.MIN_PAGE_SIZE;
+import static vn.edu.hust.homestay.common.constant.ValidationConstants.PRICE_RULE_NAME_MAX_LENGTH;
 
 /**
  * Service xử lý nghiệp vụ phê duyệt yêu cầu thay đổi quy tắc giá dành cho Giám đốc (Director):
@@ -78,13 +82,21 @@ import static vn.edu.hust.homestay.common.constant.ValidationConstants.MIN_PAGE_
  *   và tóm tắt phòng/phạm vi cơ sở (batch-load, không N+1).
  * - API-DIR-PRICE-02: Chi tiết yêu cầu phê duyệt giá kèm quy tắc hiện hành, hồ sơ phòng & mặt bằng giá
  *   cùng hạng/cơ sở và danh sách quy tắc đang hiệu lực.
+ * - API-DIR-PRICE-03: Phê duyệt yêu cầu thay đổi giá (chuyển APPROVED và áp dụng CREATE/UPDATE/DEACTIVATE
+ *   vào bảng price_rules trong cùng một transaction).
  */
 @Service
 public class DirectorPriceRuleChangeRequestService {
 
     private static final Logger log = LoggerFactory.getLogger(DirectorPriceRuleChangeRequestService.class);
-    /** Múi giờ nghiệp vụ Việt Nam (+07:00) dùng để quy đổi bộ lọc ngày fromDate/toDate sang UTC Instant. */
+    /** Múi giờ nghiệp vụ Việt Nam (+07:00) dùng để quy đổi bộ lọc ngày fromDate/toDate và ngày hiệu lực. */
     private static final ZoneId BUSINESS_TIME_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    /** Thứ tự chuẩn 7 ngày trong tuần tương ứng kiểu MySQL SET('MON','TUE','WED','THU','FRI','SAT','SUN'). */
+    private static final List<String> CANONICAL_WEEKDAYS = List.of(
+            "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"
+    );
+    /** Tập các mã thứ trong tuần hợp lệ khi kiểm tra và kiểm tra chồng lấn quy tắc điều chỉnh. */
+    private static final Set<String> VALID_WEEKDAYS = Set.copyOf(CANONICAL_WEEKDAYS);
     /** Danh sách trắng các cột được phép truyền vào tham số sort (tránh lỗi/lộ cột nhạy cảm). */
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
             "requestedAt", "id", "status", "requestType", "reviewedAt"
@@ -543,6 +555,680 @@ public class DirectorPriceRuleChangeRequestService {
                 homestayScopeDetail,
                 activeRuleItems
         );
+    }
+
+    /**
+     * API-DIR-PRICE-03: Phê duyệt yêu cầu thay đổi quy tắc giá.
+     * Trong cùng một transaction:
+     * 1. Khóa ghi yêu cầu (FOR UPDATE) và xác nhận vẫn đang ở trạng thái PENDING_APPROVAL.
+     * 2. Khóa ghi homestay tương ứng để tuần tự hóa thay đổi giá trong cùng cơ sở.
+     * 3. Kiểm tra lại toàn vẹn dữ liệu đề xuất & xung đột quy tắc đang áp dụng.
+     * 4. Áp dụng CREATE / UPDATE / DEACTIVATE vào bảng price_rules (nếu CREATE BASE thay thế giá BASE cũ thì tắt bản cũ trước khi thêm mới).
+     * 5. Chuyển yêu cầu sang APPROVED, ghi nhận reviewed_by & reviewed_at (không thay đổi giá của các booking đã chốt).
+     */
+    @Transactional
+    public DirectorPriceRuleChangeRequestApproveResponse  approveChangeRequest(
+            UserPrincipal principal,
+            Long requestId
+    ) {
+        if (principal == null || principal.getId() == null) {
+            throw BusinessException.unauthorized("UNAUTHORIZED", "Vui lòng đăng nhập bằng tài khoản Giám đốc");
+        }
+        if (requestId == null || requestId <= 0) {
+            throw BusinessException.notFound("PRICE_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu thay đổi quy tắc giá");
+        }
+
+        // 1. Khóa ghi bản ghi yêu cầu thay đổi giá để chống xử lý trùng đồng thời
+        PriceRuleChangeRequest row = changeRequestRepository.findByIdForUpdate(requestId)
+                .orElseThrow(() -> BusinessException.notFound(
+                        "PRICE_REQUEST_NOT_FOUND",
+                        "Không tìm thấy yêu cầu thay đổi quy tắc giá"
+                ));
+
+        if (row.getStatus() != Status.PENDING_APPROVAL) {
+            throw BusinessException.conflict(
+                    "PRICE_REQUEST_ALREADY_REVIEWED",
+                    "Yêu cầu thay đổi giá này đã được xử lý trước đó"
+            );
+        }
+
+        // 2. Khóa ghi cơ sở homestay nhằm tránh race condition khi nhiều yêu cầu giá cùng cơ sở được duyệt song song
+        homestayRepository.findByIdForUpdate(row.getHomestayId())
+                .orElseThrow(() -> BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Không tìm thấy cơ sở homestay của yêu cầu thay đổi giá"
+                ));
+
+        // 3. Giải mã nội dung JSON proposed_rule và xác định mốc thời gian nghiệp vụ hiện tại
+        ParsedProposal parsed = parseProposalSafely(row);
+        // Mốc UTC hiện tại dùng thống nhất cho updated_at / created_at / reviewed_at trong transaction
+        Instant now = Instant.now();
+        // Ngày hiện tại theo múi giờ Việt Nam (+07:00) dùng kiểm tra hạn endDate và chồng lấn lịch áp dụng
+        LocalDate today = LocalDate.now(BUSINESS_TIME_ZONE);
+
+        // 4. Thực thi thay đổi lên bảng price_rules theo loại yêu cầu (CREATE / UPDATE / DEACTIVATE)
+        ApplyApprovalResult applyResult = switch (row.getRequestType()) {
+            case CREATE -> applyCreateRule(row, parsed, now, today);
+            case UPDATE -> applyUpdateRule(row, parsed, now, today);
+            case DEACTIVATE -> applyDeactivateRule(row, now);
+        };
+
+        // 5. Cập nhật trạng thái yêu cầu sang APPROVED cùng thông tin Giám đốc phê duyệt
+        row.setStatus(Status.APPROVED);
+        row.setReviewedBy(principal.getId());
+        row.setReviewedAt(now);
+        row.setRejectionReason(null);
+        changeRequestRepository.saveAndFlush(row);
+
+        // Họ tên Giám đốc phê duyệt trả kèm để hiển thị rõ trên giao diện
+        String reviewerName = trimToNull(principal.getFullName());
+        if (reviewerName == null) {
+            reviewerName = userRepository.findById(principal.getId())
+                    .map(User::getFullName)
+                    .orElse(null);
+        }
+
+        PriceRule appliedRule = applyResult.appliedRule();
+        return new DirectorPriceRuleChangeRequestApproveResponse(
+                row.getId(),
+                row.getStatus(),
+                row.getRequestType(),
+                row.getReviewedBy(),
+                reviewerName,
+                row.getReviewedAt(),
+                appliedRule.getId(),
+                appliedRule.getStatus(),
+                applyResult.replacedRuleId()
+        );
+    }
+
+    /**
+     * Áp dụng yêu cầu CREATE vào bảng price_rules:
+     * - BASE: nếu phòng đã có giá BASE ACTIVE thì chuyển bản cũ sang INACTIVE + flush trước khi tạo bản mới
+     *   để tuân thủ unique key uq_price_base_room.
+     * - ADJUSTMENT: kiểm tra toàn vẹn & chồng lấn với các quy tắc ADJUSTMENT đang ACTIVE rồi chèn bản ghi mới.
+     */
+    private ApplyApprovalResult applyCreateRule(
+            PriceRuleChangeRequest row,
+            ParsedProposal parsed,
+            Instant now,
+            LocalDate today
+    ) {
+        if (row.getTargetRuleId() != null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Yêu cầu tạo mới quy tắc giá không được chỉ định targetRuleId"
+            );
+        }
+        ProposedRuleDto proposed = parsed != null ? parsed.dto() : null;
+        if (proposed == null || proposed.getRuleType() == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Nội dung quy tắc giá đề xuất không hợp lệ hoặc thiếu loại quy tắc (ruleType)"
+            );
+        }
+
+        if (proposed.getRuleType() == RuleType.BASE) {
+            // Phòng mục tiêu bắt buộc phải tồn tại và thuộc đúng cơ sở của yêu cầu
+            Room targetRoom = requireRoomInHomestay(proposed.getRoomId(), row.getHomestayId(), true);
+            validateBasePrice(proposed.getBasePrice());
+            String ruleName = resolveBaseRuleName(proposed.getName(), targetRoom.getName());
+
+            // Nếu phòng đang có giá BASE ACTIVE thì tắt bản cũ trước để giải phóng ràng buộc uq_price_base_room
+            Long replacedRuleId = null;
+            PriceRule existingActiveBase = priceRuleRepository
+                    .findByRoomIdAndRuleTypeAndStatusForUpdate(
+                            targetRoom.getId(),
+                            RuleType.BASE,
+                            PriceRule.Status.ACTIVE
+                    )
+                    .orElse(null);
+            if (existingActiveBase != null) {
+                existingActiveBase.setStatus(PriceRule.Status.INACTIVE);
+                existingActiveBase.setUpdatedAt(now);
+                priceRuleRepository.saveAndFlush(existingActiveBase);
+                replacedRuleId = existingActiveBase.getId();
+            }
+
+            PriceRule newRule = new PriceRule();
+            newRule.setHomestayId(row.getHomestayId());
+            newRule.setRoomId(targetRoom.getId());
+            newRule.setRuleType(RuleType.BASE);
+            newRule.setName(ruleName);
+            newRule.setBasePrice(proposed.getBasePrice());
+            newRule.setAdjustType(null);
+            newRule.setAdjustValue(null);
+            newRule.setWeekdays(null);
+            newRule.setStartDate(null);
+            newRule.setEndDate(null);
+            newRule.setPriority((short) 0);
+            newRule.setStatus(PriceRule.Status.ACTIVE);
+            newRule.setCreatedAt(now);
+            newRule.setUpdatedAt(now);
+
+            PriceRule savedRule = priceRuleRepository.saveAndFlush(newRule);
+            return new ApplyApprovalResult(savedRule, replacedRuleId);
+        }
+
+        // Tạo mới quy tắc giá điều chỉnh (ADJUSTMENT)
+        ValidatedAdjustment validated = validateAdjustmentProposal(
+                proposed,
+                row.getHomestayId(),
+                (short) 10,
+                today
+        );
+        ensureNoAdjustmentOverlap(
+                row.getHomestayId(),
+                null,
+                validated.roomId(),
+                validated.priority(),
+                validated.startDate(),
+                validated.endDate(),
+                validated.weekdaySet(),
+                today
+        );
+
+        PriceRule newRule = new PriceRule();
+        newRule.setHomestayId(row.getHomestayId());
+        newRule.setRoomId(validated.roomId());
+        newRule.setRuleType(RuleType.ADJUSTMENT);
+        newRule.setName(validated.name());
+        newRule.setBasePrice(null);
+        newRule.setAdjustType(validated.adjustType());
+        newRule.setAdjustValue(validated.adjustValue());
+        newRule.setWeekdays(validated.weekdaysCsv());
+        newRule.setStartDate(validated.startDate());
+        newRule.setEndDate(validated.endDate());
+        newRule.setPriority(validated.priority());
+        newRule.setStatus(PriceRule.Status.ACTIVE);
+        newRule.setCreatedAt(now);
+        newRule.setUpdatedAt(now);
+
+        PriceRule savedRule = priceRuleRepository.saveAndFlush(newRule);
+        return new ApplyApprovalResult(savedRule, null);
+    }
+
+    /**
+     * Áp dụng yêu cầu UPDATE lên bản ghi targetRule trong bảng price_rules:
+     * hỗ trợ cả snapshot đầy đủ từ API Manager lẫn bản ghi partial JSON kế thừa trường chưa đổi từ targetRule.
+     */
+    private ApplyApprovalResult applyUpdateRule(
+            PriceRuleChangeRequest row,
+            ParsedProposal parsed,
+            Instant now,
+            LocalDate today
+    ) {
+        if (row.getTargetRuleId() == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Yêu cầu cập nhật quy tắc giá bắt buộc phải có targetRuleId"
+            );
+        }
+
+        // Khóa ghi quy tắc mục tiêu trong bảng price_rules
+        PriceRule targetRule = priceRuleRepository.findByIdForUpdate(row.getTargetRuleId())
+                .orElseThrow(() -> BusinessException.notFound(
+                        "PRICE_RULE_NOT_FOUND",
+                        "Không tìm thấy quy tắc giá mục tiêu để cập nhật"
+                ));
+
+        if (!Objects.equals(targetRule.getHomestayId(), row.getHomestayId())) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Quy tắc giá mục tiêu không thuộc cơ sở của yêu cầu"
+            );
+        }
+        if (targetRule.getStatus() != PriceRule.Status.ACTIVE) {
+            String statusText = targetRule.getStatus() == PriceRule.Status.EXPIRED
+                    ? "đã hết hạn (EXPIRED)"
+                    : "đã ngừng áp dụng (INACTIVE)";
+            throw BusinessException.conflict(
+                    "PRICE_RULE_CONFLICT",
+                    "Quy tắc giá mục tiêu #" + targetRule.getId() + " hiện " + statusText + ", không thể áp dụng cập nhật"
+            );
+        }
+
+        if (parsed == null || parsed.dto() == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Nội dung quy tắc giá đề xuất không hợp lệ"
+            );
+        }
+
+        // Hợp nhất với targetRule nếu đề xuất UPDATE chỉ lưu các trường thay đổi (partial JSON)
+        ProposedRuleDto effectiveProposed = resolveEffectiveProposedDto(row, parsed, targetRule);
+        if (effectiveProposed == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Nội dung quy tắc giá đề xuất không hợp lệ"
+            );
+        }
+        if (effectiveProposed.getRuleType() != null && effectiveProposed.getRuleType() != targetRule.getRuleType()) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Không thể thay đổi loại quy tắc giá (BASE ↔ ADJUSTMENT) khi cập nhật"
+            );
+        }
+
+        if (targetRule.getRuleType() == RuleType.BASE) {
+            if (effectiveProposed.getRoomId() == null
+                    || !Objects.equals(effectiveProposed.getRoomId(), targetRule.getRoomId())) {
+                throw BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Không thể chuyển quy tắc giá cơ bản sang phòng khác khi cập nhật"
+                );
+            }
+            Room targetRoom = requireRoomInHomestay(targetRule.getRoomId(), row.getHomestayId(), true);
+            validateBasePrice(effectiveProposed.getBasePrice());
+            String fallbackName = trimToNull(targetRule.getName()) != null
+                    ? targetRule.getName().trim()
+                    : "Giá cơ bản - " + targetRoom.getName();
+            String ruleName = resolveBaseRuleName(effectiveProposed.getName(), null, fallbackName);
+
+            targetRule.setName(ruleName);
+            targetRule.setBasePrice(effectiveProposed.getBasePrice());
+            targetRule.setAdjustType(null);
+            targetRule.setAdjustValue(null);
+            targetRule.setWeekdays(null);
+            targetRule.setStartDate(null);
+            targetRule.setEndDate(null);
+            targetRule.setPriority((short) 0);
+            targetRule.setUpdatedAt(now);
+
+            PriceRule savedRule = priceRuleRepository.saveAndFlush(targetRule);
+            return new ApplyApprovalResult(savedRule, null);
+        }
+
+        // Cập nhật quy tắc giá điều chỉnh (ADJUSTMENT)
+        short fallbackPriority = targetRule.getPriority() != null ? targetRule.getPriority() : (short) 10;
+        ValidatedAdjustment validated = validateAdjustmentProposal(
+                effectiveProposed,
+                row.getHomestayId(),
+                fallbackPriority,
+                today
+        );
+        ensureNoAdjustmentOverlap(
+                row.getHomestayId(),
+                targetRule.getId(),
+                validated.roomId(),
+                validated.priority(),
+                validated.startDate(),
+                validated.endDate(),
+                validated.weekdaySet(),
+                today
+        );
+
+        targetRule.setRoomId(validated.roomId());
+        targetRule.setName(validated.name());
+        targetRule.setBasePrice(null);
+        targetRule.setAdjustType(validated.adjustType());
+        targetRule.setAdjustValue(validated.adjustValue());
+        targetRule.setWeekdays(validated.weekdaysCsv());
+        targetRule.setStartDate(validated.startDate());
+        targetRule.setEndDate(validated.endDate());
+        targetRule.setPriority(validated.priority());
+        targetRule.setUpdatedAt(now);
+
+        PriceRule savedRule = priceRuleRepository.saveAndFlush(targetRule);
+        return new ApplyApprovalResult(savedRule, null);
+    }
+
+    /**
+     * Áp dụng yêu cầu DEACTIVATE: chỉ cho phép ngừng quy tắc ADJUSTMENT đang ACTIVE,
+     * tuyệt đối không ngừng quy tắc giá cơ bản (BASE) duy nhất của phòng.
+     */
+    private ApplyApprovalResult applyDeactivateRule(PriceRuleChangeRequest row, Instant now) {
+        if (row.getTargetRuleId() == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Yêu cầu ngừng áp dụng quy tắc giá bắt buộc phải có targetRuleId"
+            );
+        }
+
+        PriceRule targetRule = priceRuleRepository.findByIdForUpdate(row.getTargetRuleId())
+                .orElseThrow(() -> BusinessException.notFound(
+                        "PRICE_RULE_NOT_FOUND",
+                        "Không tìm thấy quy tắc giá mục tiêu để ngừng áp dụng"
+                ));
+
+        if (!Objects.equals(targetRule.getHomestayId(), row.getHomestayId())) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Quy tắc giá mục tiêu không thuộc cơ sở của yêu cầu"
+            );
+        }
+        if (targetRule.getRuleType() == RuleType.BASE) {
+            throw BusinessException.conflict(
+                    "PRICE_RULE_CONFLICT",
+                    "Không thể ngừng áp dụng quy tắc giá cơ bản (BASE) của phòng. Vui lòng tạo hoặc cập nhật giá cơ bản mới để thay thế"
+            );
+        }
+        if (targetRule.getStatus() != PriceRule.Status.ACTIVE) {
+            throw BusinessException.conflict(
+                    "PRICE_RULE_CONFLICT",
+                    "Chỉ có thể ngừng áp dụng quy tắc giá đang hoạt động (ACTIVE)"
+            );
+        }
+
+        targetRule.setStatus(PriceRule.Status.INACTIVE);
+        targetRule.setUpdatedAt(now);
+
+        PriceRule savedRule = priceRuleRepository.saveAndFlush(targetRule);
+        return new ApplyApprovalResult(savedRule, null);
+    }
+
+    /** Kiểm tra phòng mục tiêu tồn tại và thuộc đúng cơ sở homestay của yêu cầu. */
+    private Room requireRoomInHomestay(Long roomId, Long homestayId, boolean required) {
+        if (roomId == null) {
+            if (required) {
+                throw BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Quy tắc giá cơ bản (BASE) bắt buộc phải chỉ định phòng áp dụng (roomId)"
+                );
+            }
+            return null;
+        }
+        Room room = roomRepository.findById(roomId)
+                .orElseThrow(() -> BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Phòng áp dụng (#" + roomId + ") không tồn tại trên hệ thống"
+                ));
+        if (!Objects.equals(room.getHomestayId(), homestayId)) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Phòng áp dụng (#" + roomId + ") không thuộc cơ sở của yêu cầu thay đổi giá"
+            );
+        }
+        return room;
+    }
+
+    /** Kiểm tra giá cơ bản (BASE) phải là số nguyên dương lớn hơn 0. */
+    private void validateBasePrice(Long basePrice) {
+        if (basePrice == null || basePrice <= 0) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Giá cơ bản theo đêm (basePrice) phải là số dương lớn hơn 0"
+            );
+        }
+    }
+
+    /** Chuẩn hóa tên quy tắc giá cơ bản khi tạo mới (tự sinh theo tên phòng nếu để trống). */
+    private String resolveBaseRuleName(String rawName, String roomName) {
+        String defaultName = "Giá cơ bản - " + roomName;
+        if (defaultName.length() > PRICE_RULE_NAME_MAX_LENGTH) {
+            defaultName = defaultName.substring(0, PRICE_RULE_NAME_MAX_LENGTH);
+        }
+        return resolveBaseRuleName(rawName, roomName, defaultName);
+    }
+
+    /** Chuẩn hóa và kiểm tra độ dài tên quy tắc giá cơ bản (tối đa 100 ký tự). */
+    private String resolveBaseRuleName(String rawName, String unusedRoomName, String fallbackName) {
+        String trimmed = trimToNull(rawName);
+        if (trimmed == null) {
+            return fallbackName.length() > PRICE_RULE_NAME_MAX_LENGTH
+                    ? fallbackName.substring(0, PRICE_RULE_NAME_MAX_LENGTH)
+                    : fallbackName;
+        }
+        if (trimmed.length() > PRICE_RULE_NAME_MAX_LENGTH) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Tên quy tắc giá không được vượt quá " + PRICE_RULE_NAME_MAX_LENGTH + " ký tự"
+            );
+        }
+        return trimmed;
+    }
+
+    /**
+     * Kiểm tra toàn diện đề xuất quy tắc giá điều chỉnh (ADJUSTMENT):
+     * tên, phạm vi phòng, kiểu & giá trị điều chỉnh, tập thứ hợp lệ, khoảng ngày và độ ưu tiên.
+     */
+    private ValidatedAdjustment validateAdjustmentProposal(
+            ProposedRuleDto proposed,
+            Long homestayId,
+            short defaultPriority,
+            LocalDate today
+    ) {
+        String name = trimToNull(proposed.getName());
+        if (name == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Tên quy tắc giá điều chỉnh không được để trống"
+            );
+        }
+        if (name.length() > PRICE_RULE_NAME_MAX_LENGTH) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Tên quy tắc giá không được vượt quá " + PRICE_RULE_NAME_MAX_LENGTH + " ký tự"
+            );
+        }
+
+        // Nếu gắn phòng cụ thể thì kiểm tra phòng tồn tại và thuộc cùng homestay
+        Room scopedRoom = requireRoomInHomestay(proposed.getRoomId(), homestayId, false);
+        Long roomId = scopedRoom != null ? scopedRoom.getId() : null;
+
+        AdjustType adjustType = proposed.getAdjustType();
+        Long adjustValue = proposed.getAdjustValue();
+        if (adjustType == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Kiểu điều chỉnh giá (adjustType) phải là PERCENT hoặc FIXED_PRICE"
+            );
+        }
+        if (adjustValue == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Giá trị điều chỉnh (adjustValue) không được để trống"
+            );
+        }
+        if (adjustType == AdjustType.PERCENT) {
+            if (adjustValue == 0 || adjustValue < -99 || adjustValue > 500) {
+                throw BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Tỷ lệ phần trăm điều chỉnh phải nằm trong khoảng từ -99% đến +500% và khác 0"
+                );
+            }
+        } else if (adjustType == AdjustType.FIXED_PRICE) {
+            if (adjustValue <= 0) {
+                throw BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Giá cố định theo đêm (FIXED_PRICE) phải lớn hơn 0"
+                );
+            }
+        }
+
+        // Chuẩn hóa danh sách thứ trong tuần sang tập hợp và chuỗi CSV đúng thứ tự MySQL SET
+        Set<String> weekdaySet = validateAndNormalizeWeekdays(proposed.getWeekdays());
+        String weekdaysCsv = formatCanonicalWeekdaysCsv(weekdaySet);
+
+        LocalDate startDate = proposed.getStartDate();
+        LocalDate endDate = proposed.getEndDate();
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Ngày bắt đầu hiệu lực (startDate) không được sau ngày kết thúc (endDate)"
+            );
+        }
+        if (endDate != null && endDate.isBefore(today)) {
+            throw BusinessException.badRequest(
+                    "INVALID_PRICE_RULE",
+                    "Ngày kết thúc hiệu lực (" + endDate + ") đã qua, không thể phê duyệt quy tắc giá đã hết hạn"
+            );
+        }
+
+        short priority = proposed.getPriority() != null ? proposed.getPriority() : defaultPriority;
+        return new ValidatedAdjustment(
+                roomId,
+                name,
+                adjustType,
+                adjustValue,
+                weekdaySet,
+                weekdaysCsv,
+                startDate,
+                endDate,
+                priority
+        );
+    }
+
+    /** Kiểm tra hợp lệ danh sách thứ trong tuần và trả về tập mã chuẩn (MON..SUN); rỗng nghĩa là áp dụng cả tuần. */
+    private Set<String> validateAndNormalizeWeekdays(List<String> rawWeekdays) {
+        if (rawWeekdays == null || rawWeekdays.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> normalized = new HashSet<>();
+        for (String day : rawWeekdays) {
+            String code = day == null ? "" : day.trim().toUpperCase(Locale.ROOT);
+            if (!VALID_WEEKDAYS.contains(code)) {
+                throw BusinessException.badRequest(
+                        "INVALID_PRICE_RULE",
+                        "Thứ trong tuần không hợp lệ: " + day + " (chỉ chấp nhận MON, TUE, WED, THU, FRI, SAT, SUN)"
+                );
+            }
+            normalized.add(code);
+        }
+        return normalized;
+    }
+
+    /** Nối tập thứ hợp lệ theo thứ tự chuẩn MON..SUN; trả null nếu áp dụng cả tuần (khớp cột MySQL SET NULL). */
+    private String formatCanonicalWeekdaysCsv(Set<String> weekdaySet) {
+        if (weekdaySet == null || weekdaySet.isEmpty()) {
+            return null;
+        }
+        String csv = CANONICAL_WEEKDAYS.stream()
+                .filter(weekdaySet::contains)
+                .collect(Collectors.joining(","));
+        return csv.isEmpty() ? null : csv;
+    }
+
+    /**
+     * Đảm bảo quy tắc ADJUSTMENT sắp áp dụng không bị chồng lấn với quy tắc ADJUSTMENT đang ACTIVE khác
+     * có cùng phạm vi (cùng roomId hoặc cùng toàn cơ sở) và cùng độ ưu tiên (priority) trên ít nhất 1 đêm từ hôm nay trở đi.
+     */
+    private void ensureNoAdjustmentOverlap(
+            Long homestayId,
+            Long excludeRuleId,
+            Long candidateRoomId,
+            short candidatePriority,
+            LocalDate candidateStart,
+            LocalDate candidateEnd,
+            Set<String> candidateWeekdaySet,
+            LocalDate today
+    ) {
+        // Danh sách quy tắc ADJUSTMENT đang ACTIVE thuộc cùng cơ sở để đối chiếu chồng lấn
+        List<PriceRule> activeAdjustments = priceRuleRepository.findByHomestayIdAndRuleTypeAndStatus(
+                homestayId,
+                RuleType.ADJUSTMENT,
+                PriceRule.Status.ACTIVE
+        );
+
+        for (PriceRule existing : activeAdjustments) {
+            if (excludeRuleId != null && Objects.equals(existing.getId(), excludeRuleId)) {
+                continue;
+            }
+            if (hasAdjustmentOverlap(
+                    existing,
+                    candidateRoomId,
+                    candidatePriority,
+                    candidateStart,
+                    candidateEnd,
+                    candidateWeekdaySet,
+                    today
+            )) {
+                throw BusinessException.conflict(
+                        "PRICE_RULE_CONFLICT",
+                        "Quy tắc giá bị chồng lấn với quy tắc đang áp dụng \""
+                                + existing.getName()
+                                + "\" (#"
+                                + existing.getId()
+                                + ") có cùng phạm vi và độ ưu tiên ("
+                                + candidatePriority
+                                + "). Vui lòng yêu cầu điều chỉnh độ ưu tiên hoặc khoảng ngày áp dụng"
+                );
+            }
+        }
+    }
+
+    /**
+     * Xác định xem hai quy tắc ADJUSTMENT có xung đột mơ hồ (cùng phạm vi, cùng độ ưu tiên, giao nhau về ngày
+     * và giao nhau về ít nhất 1 đêm theo thứ trong tuần từ mốc today trở đi) hay không.
+     */
+    private boolean hasAdjustmentOverlap(
+            PriceRule existing,
+            Long candidateRoomId,
+            short candidatePriority,
+            LocalDate candidateStart,
+            LocalDate candidateEnd,
+            Set<String> candidateWeekdaySet,
+            LocalDate today
+    ) {
+        if (existing.getEndDate() != null && existing.getEndDate().isBefore(today)) {
+            return false;
+        }
+        if (!Objects.equals(existing.getRoomId(), candidateRoomId)) {
+            return false;
+        }
+        short existingPriority = existing.getPriority() != null ? existing.getPriority() : (short) 0;
+        if (existingPriority != candidatePriority) {
+            return false;
+        }
+
+        // Khoảng giao nhau giữa hai miền ngày hiệu lực kể từ ngày hôm nay
+        LocalDate overlapStart = maxDate(today, existing.getStartDate(), candidateStart);
+        LocalDate overlapEnd = minDate(existing.getEndDate(), candidateEnd);
+        if (overlapEnd != null && overlapStart.isAfter(overlapEnd)) {
+            return false;
+        }
+
+        // Tập thứ hiệu lực của từng quy tắc (rỗng/null tương đương áp dụng cả 7 ngày trong tuần)
+        Set<String> existingDays = existing.getWeekdays() == null || existing.getWeekdays().isBlank()
+                ? VALID_WEEKDAYS
+                : normalizeWeekdaySet(parseWeekdaysCsv(existing.getWeekdays()));
+        Set<String> candidateDays = candidateWeekdaySet == null || candidateWeekdaySet.isEmpty()
+                ? VALID_WEEKDAYS
+                : candidateWeekdaySet;
+
+        // Giao của hai tập thứ trong tuần
+        Set<String> commonDays = new HashSet<>(existingDays);
+        commonDays.retainAll(candidateDays);
+        if (commonDays.isEmpty()) {
+            return false;
+        }
+
+        // Nếu khoảng giao không có ngày kết thúc hoặc dài >= 7 ngày thì chắc chắn có ít nhất 1 đêm trùng thứ
+        if (overlapEnd == null || ChronoUnit.DAYS.between(overlapStart, overlapEnd) >= 6) {
+            return true;
+        }
+
+        // Khoảng giao ngắn (< 7 ngày): kiểm tra chính xác từng ngày thực tế xem có thứ nằm trong commonDays không
+        for (LocalDate d = overlapStart; !d.isAfter(overlapEnd); d = d.plusDays(1)) {
+            String dayCode = d.getDayOfWeek().name().substring(0, 3);
+            if (commonDays.contains(dayCode)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Lấy mốc ngày muộn nhất trong các mốc không null (luôn >= floor). */
+    private LocalDate maxDate(LocalDate floor, LocalDate a, LocalDate b) {
+        LocalDate result = floor;
+        if (a != null && a.isAfter(result)) {
+            result = a;
+        }
+        if (b != null && b.isAfter(result)) {
+            result = b;
+        }
+        return result;
+    }
+
+    /** Lấy mốc ngày sớm nhất trong 2 mốc kết thúc (null nghĩa là không giới hạn). */
+    private LocalDate minDate(LocalDate a, LocalDate b) {
+        if (a == null) {
+            return b;
+        }
+        if (b == null) {
+            return a;
+        }
+        return a.isBefore(b) ? a : b;
     }
 
     /**
@@ -1260,4 +1946,26 @@ public class DirectorPriceRuleChangeRequestService {
      * - presentKeys: tập các key thực sự xuất hiện trong JSON gốc (phục vụ nhận diện partial UPDATE)
      */
     private record ParsedProposal(Long roomId, ProposedRuleDto dto, Object payload, Set<String> presentKeys) {}
+
+    /**
+     * Kết quả áp dụng thay đổi lên bảng price_rules khi phê duyệt yêu cầu:
+     * - appliedRule: bản ghi PriceRule vừa được tạo mới, cập nhật hoặc ngừng áp dụng
+     * - replacedRuleId: ID quy tắc giá BASE cũ bị tự động ngừng áp dụng khi duyệt CREATE BASE (null nếu không thay thế)
+     */
+    private record ApplyApprovalResult(PriceRule appliedRule, Long replacedRuleId) {}
+
+    /**
+     * Tập thuộc tính đã kiểm tra và chuẩn hóa cho một quy tắc giá điều chỉnh (ADJUSTMENT) trước khi ghi DB.
+     */
+    private record ValidatedAdjustment(
+            Long roomId,
+            String name,
+            AdjustType adjustType,
+            Long adjustValue,
+            Set<String> weekdaySet,
+            String weekdaysCsv,
+            LocalDate startDate,
+            LocalDate endDate,
+            short priority
+    ) {}
 }

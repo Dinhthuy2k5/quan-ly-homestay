@@ -16,6 +16,7 @@ import {
   RotateCcw,
   User as UserIcon,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import { getDirectorHomestaysApi, getDirectorPriceRequestsApi } from '../api';
@@ -373,8 +374,17 @@ export function DirectorPriceRequestsPage() {
   const [page, setPage] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
 
-  // Yêu cầu đang mở trong ngăn kéo chi tiết (API-DIR-PRICE-02)
+  // Yêu cầu đang mở trong ngăn kéo chi tiết (API-DIR-PRICE-02 / 03)
   const [selectedRequestId, setSelectedRequestId] = useState(null);
+  // Thông báo thành công sau khi phê duyệt yêu cầu giá (API-DIR-PRICE-03)
+  const [approvalFeedback, setApprovalFeedback] = useState(null);
+
+  // Tự ẩn banner thông báo phê duyệt sau 6,5 giây
+  useEffect(() => {
+    if (!approvalFeedback) return undefined;
+    const timer = window.setTimeout(() => setApprovalFeedback(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [approvalFeedback]);
 
   // 1. Tải danh sách cơ sở homestay phục vụ dropdown lọc
   useEffect(() => {
@@ -491,6 +501,38 @@ export function DirectorPriceRequestsPage() {
     setDateError('');
     setSort('requestedAt,desc');
     setPage(0);
+  };
+
+  const handleRequestApproved = (result, detail) => {
+    const reqId = result?.requestId ?? detail?.id;
+    const appliedRuleId = result?.appliedRuleId;
+    const replacedRuleId = result?.replacedRuleId;
+    const actionType = result?.requestType || detail?.requestType;
+
+    let actionSummary = `Đã áp dụng quy tắc giá #${appliedRuleId}`;
+    if (actionType === 'UPDATE') {
+      actionSummary = `Đã cập nhật quy tắc giá #${appliedRuleId}`;
+    } else if (actionType === 'DEACTIVATE') {
+      actionSummary = `Đã ngừng áp dụng quy tắc giá #${appliedRuleId}`;
+    } else if (replacedRuleId != null) {
+      actionSummary = `Đã tạo quy tắc giá mới #${appliedRuleId} (tự động ngừng giá cơ bản cũ #${replacedRuleId})`;
+    }
+
+    const scopeSuffix = detail?.homestayName
+      ? ` · ${detail.homestayName}${detail.roomName ? ` — ${detail.roomName}` : ''}`
+      : '';
+
+    setApprovalFeedback({
+      requestId: reqId,
+      message: `Đã phê duyệt yêu cầu #${reqId}: ${actionSummary}${scopeSuffix}.`,
+    });
+    setSelectedRequestId(null);
+
+    // Nếu đang lọc PENDING_APPROVAL ở trang > 0 và vừa duyệt bản ghi cuối cùng trên trang thì lùi về trang trước
+    if (statusFilter === 'PENDING_APPROVAL' && requests.length <= 1 && page > 0) {
+      setPage((prev) => Math.max(0, prev - 1));
+    }
+    setReloadKey((v) => v + 1);
   };
 
   return (
@@ -734,6 +776,38 @@ export function DirectorPriceRequestsPage() {
           )}
         </form>
       </section>
+
+      {/* ── Banner phê duyệt thành công (API-DIR-PRICE-03) ── */}
+      {approvalFeedback && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm text-emerald-900"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            <span>{approvalFeedback.message}</span>
+          </span>
+          <div className="flex items-center gap-2">
+            {approvalFeedback.requestId != null && (
+              <button
+                type="button"
+                onClick={() => setSelectedRequestId(approvalFeedback.requestId)}
+                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100/60 cursor-pointer"
+              >
+                Xem lại chi tiết
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setApprovalFeedback(null)}
+              aria-label="Đóng thông báo phê duyệt"
+              className="grid h-7 w-7 place-items-center rounded-lg text-emerald-700 transition hover:bg-emerald-100 cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Banner lỗi API ── */}
       {error && (
@@ -998,12 +1072,14 @@ export function DirectorPriceRequestsPage() {
         )}
       </section>
 
-      {/* Ngăn kéo xem chi tiết yêu cầu phê duyệt giá (API-DIR-PRICE-02) */}
+      {/* Ngăn kéo xem chi tiết & phê duyệt yêu cầu giá (API-DIR-PRICE-02 / 03) */}
       {selectedRequestId != null && (
         <PriceRequestDetailDrawer
           key={selectedRequestId}
           requestId={selectedRequestId}
           onClose={() => setSelectedRequestId(null)}
+          onApproved={handleRequestApproved}
+          onStaleState={() => setReloadKey((v) => v + 1)}
         />
       )}
     </div>

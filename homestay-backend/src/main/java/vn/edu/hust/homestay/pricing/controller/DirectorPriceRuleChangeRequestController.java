@@ -4,14 +4,18 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.common.response.ApiResponse;
 import vn.edu.hust.homestay.common.response.PageMeta;
 import vn.edu.hust.homestay.common.response.PagedResult;
+import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestApproveResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestDetailResponse;
 import vn.edu.hust.homestay.pricing.dto.DirectorPriceRuleChangeRequestSummaryResponse;
 import vn.edu.hust.homestay.pricing.service.DirectorPriceRuleChangeRequestService;
@@ -20,8 +24,9 @@ import java.util.List;
 
 /**
  * Controller quản lý yêu cầu phê duyệt thay đổi quy tắc giá dành cho Giám đốc (DIRECTOR):
- * - API-DIR-PRICE-01: GET /api/v1/director/price-rule-change-requests
- * - API-DIR-PRICE-02: GET /api/v1/director/price-rule-change-requests/{requestId}
+ * - API-DIR-PRICE-01: GET  /api/v1/director/price-rule-change-requests
+ * - API-DIR-PRICE-02: GET  /api/v1/director/price-rule-change-requests/{requestId}
+ * - API-DIR-PRICE-03: POST /api/v1/director/price-rule-change-requests/{requestId}/approve
  */
 @RestController
 @RequestMapping("/api/v1/director/price-rule-change-requests")
@@ -75,5 +80,20 @@ public class DirectorPriceRuleChangeRequestController {
         DirectorPriceRuleChangeRequestDetailResponse detail =
                 directorPriceRequestService.getChangeRequestDetail(requestId);
         return ResponseEntity.ok(ApiResponse.ok(detail));
+    }
+
+    /**
+     * API-DIR-PRICE-03: Phê duyệt yêu cầu thay đổi quy tắc giá.
+     * Chuyển yêu cầu sang APPROVED và áp dụng CREATE / UPDATE / DEACTIVATE vào price_rules trong cùng transaction.
+     */
+    @PostMapping("/{requestId}/approve")
+    @Operation(summary = "API-DIR-PRICE-03: Phê duyệt yêu cầu thay đổi quy tắc giá")
+    public ResponseEntity<ApiResponse<DirectorPriceRuleChangeRequestApproveResponse>> approveChangeRequest(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long requestId
+    ) {
+        DirectorPriceRuleChangeRequestApproveResponse response =
+                directorPriceRequestService.approveChangeRequest(principal, requestId);
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

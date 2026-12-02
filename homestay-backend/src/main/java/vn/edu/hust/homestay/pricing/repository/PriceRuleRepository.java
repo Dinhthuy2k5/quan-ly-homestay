@@ -1,8 +1,10 @@
 package vn.edu.hust.homestay.pricing.repository;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -21,6 +23,32 @@ import java.util.List;
  */
 @Repository
 public interface PriceRuleRepository extends JpaRepository<PriceRule, Long> {
+
+    /** Khóa ghi 1 bản ghi quy tắc giá mục tiêu trong transaction phê duyệt UPDATE / DEACTIVATE. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT rule FROM PriceRule rule WHERE rule.id = :id")
+    Optional<PriceRule> findByIdForUpdate(@Param("id") Long id);
+
+    /** Khóa ghi quy tắc giá cơ bản (BASE) đang ACTIVE của 1 phòng để tắt trước khi tạo BASE thay thế. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT rule FROM PriceRule rule
+        WHERE rule.roomId = :roomId
+          AND rule.ruleType = :ruleType
+          AND rule.status = :status
+        """)
+    Optional<PriceRule> findByRoomIdAndRuleTypeAndStatusForUpdate(
+            @Param("roomId") Long roomId,
+            @Param("ruleType") RuleType ruleType,
+            @Param("status") PriceRule.Status status
+    );
+
+    /** Lấy danh sách quy tắc giá của 1 homestay theo loại và trạng thái (dùng kiểm tra chồng lấn ADJUSTMENT). */
+    List<PriceRule> findByHomestayIdAndRuleTypeAndStatus(
+            Long homestayId,
+            RuleType ruleType,
+            PriceRule.Status status
+    );
 
     /**
      * Tìm giá BASE đang áp dụng của một phòng cụ thể.

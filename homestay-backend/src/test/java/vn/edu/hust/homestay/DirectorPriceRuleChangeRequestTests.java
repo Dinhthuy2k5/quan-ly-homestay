@@ -36,18 +36,26 @@ import vn.edu.hust.homestay.room.repository.RoomRepository;
 import vn.edu.hust.homestay.room.repository.RoomTypeRepository;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Kiểm thử tích hợp cho API-DIR-PRICE-01 (danh sách) và API-DIR-PRICE-02 (chi tiết) phê duyệt quy tắc giá Giám đốc.
+ * Kiểm thử tích hợp cho API-DIR-PRICE-01 (danh sách), API-DIR-PRICE-02 (chi tiết)
+ * và API-DIR-PRICE-03 (phê duyệt) yêu cầu thay đổi quy tắc giá của Giám đốc.
  */
 @SpringBootTest
 @Transactional
@@ -841,6 +849,560 @@ class DirectorPriceRuleChangeRequestTests {
                 .andExpect(jsonPath("$.data.homestayScopeDetail.affectedRooms", hasSize(2)))
                 .andExpect(jsonPath("$.data.homestayScopeDetail.affectedRooms[0].projectedPrice", is(1000000)))
                 .andExpect(jsonPath("$.data.homestayScopeDetail.affectedRooms[1].projectedPrice", is(1875000)));
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-03: phê duyệt CREATE BASE lần đầu và thay thế BASE đang ACTIVE trong cùng transaction")
+    void approvesCreateBaseFirstTimeAndReplacesExistingActiveBase() throws Exception {
+        // 1. Tạo yêu cầu CREATE BASE lần đầu cho room1 (bỏ trống name để kiểm tra tự sinh tên mặc định)
+        PriceRuleChangeRequest firstBaseReq = createChangeRequest(
+                homestay1.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "basePrice": 800000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-08-01T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", firstBaseReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.meta").doesNotExist())
+                .andExpect(jsonPath("$.data.requestId", is(firstBaseReq.getId().intValue())))
+                .andExpect(jsonPath("$.data.status", is("APPROVED")))
+                .andExpect(jsonPath("$.data.requestType", is("CREATE")))
+                .andExpect(jsonPath("$.data.reviewedBy", is(director.getId().intValue())))
+                .andExpect(jsonPath("$.data.reviewedByName", is(director.getFullName())))
+                .andExpect(jsonPath("$.data.reviewedAt", notNullValue()))
+                .andExpect(jsonPath("$.data.appliedRuleId", notNullValue()))
+                .andExpect(jsonPath("$.data.appliedRuleStatus", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.replacedRuleId", nullValue()));
+
+        PriceRule firstBase = priceRuleRepository
+                .findByRoomIdAndRuleTypeAndStatus(room1.getId(), RuleType.BASE, PriceRule.Status.ACTIVE)
+                .orElseThrow();
+        assertEquals(800_000L, firstBase.getBasePrice());
+        assertEquals("Giá cơ bản - " + room1.getName(), firstBase.getName());
+        assertEquals((short) 0, firstBase.getPriority());
+
+        PriceRuleChangeRequest refreshedFirstReq = changeRequestRepository.findById(firstBaseReq.getId()).orElseThrow();
+        assertEquals(Status.APPROVED, refreshedFirstReq.getStatus());
+        assertEquals(director.getId(), refreshedFirstReq.getReviewedBy());
+        assertNotNull(refreshedFirstReq.getReviewedAt());
+
+        // 2. Tạo yêu cầu CREATE BASE thứ 2 cho cùng room1 → phải tắt firstBase sang INACTIVE rồi chèn bản mới ACTIVE
+        PriceRuleChangeRequest replaceBaseReq = createChangeRequest(
+                homestay1.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Giá cơ bản mùa cao điểm",
+                  "basePrice": 950000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-08-02T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", replaceBaseReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")))
+                .andExpect(jsonPath("$.data.appliedRuleStatus", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.replacedRuleId", is(firstBase.getId().intValue())));
+
+        PriceRule deactivatedOldBase = priceRuleRepository.findById(firstBase.getId()).orElseThrow();
+        assertEquals(PriceRule.Status.INACTIVE, deactivatedOldBase.getStatus());
+
+        PriceRule newActiveBase = priceRuleRepository
+                .findByRoomIdAndRuleTypeAndStatus(room1.getId(), RuleType.BASE, PriceRule.Status.ACTIVE)
+                .orElseThrow();
+        assertNotEquals(firstBase.getId(), newActiveBase.getId());
+        assertEquals(950_000L, newActiveBase.getBasePrice());
+        assertEquals("Giá cơ bản mùa cao điểm", newActiveBase.getName());
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-03: phê duyệt CREATE ADJUSTMENT (chuẩn hóa thứ/ngày, phân biệt phạm vi) và chặn chồng lấn/hết hạn")
+    void approvesCreateAdjustmentAndRejectsOverlapOrExpiredRange() throws Exception {
+        // 1. CREATE ADJUSTMENT toàn cơ sở HS2 (+20%, SAT/FRI trùng lặp + ngày dạng mảng cũ, priority 15)
+        PriceRuleChangeRequest scopeAdjReq = createChangeRequest(
+                homestay2.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Phụ thu cuối tuần hè",
+                  "adjustType": "PERCENT",
+                  "adjustValue": 20,
+                  "weekdays": ["SAT", "FRI", "SAT"],
+                  "startDate": [2048, 8, 1],
+                  "endDate": [2048, 8, 31],
+                  "priority": 15
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-07-01T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", scopeAdjReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")))
+                .andExpect(jsonPath("$.data.appliedRuleStatus", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.replacedRuleId", nullValue()));
+
+        PriceRule createdScopeRule = priceRuleRepository
+                .findByHomestayIdAndRuleTypeAndStatus(homestay2.getId(), RuleType.ADJUSTMENT, PriceRule.Status.ACTIVE)
+                .stream()
+                .filter(r -> "Phụ thu cuối tuần hè".equals(r.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertNull(createdScopeRule.getRoomId());
+        assertEquals("FRI,SAT", createdScopeRule.getWeekdays());
+        assertEquals(LocalDate.of(2048, 8, 1), createdScopeRule.getStartDate());
+        assertEquals(LocalDate.of(2048, 8, 31), createdScopeRule.getEndDate());
+        assertEquals((short) 15, createdScopeRule.getPriority());
+
+        // 2. Chồng lấn cùng phạm vi toàn cơ sở + cùng priority 15 + giao thứ FRI trong tháng 08/2048 → 409 PRICE_RULE_CONFLICT
+        PriceRuleChangeRequest overlapReq = createChangeRequest(
+                homestay2.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Phụ thu trùng thứ Sáu",
+                  "adjustType": "FIXED_PRICE",
+                  "adjustValue": 1400000,
+                  "weekdays": ["FRI"],
+                  "startDate": "2048-08-10",
+                  "endDate": "2048-08-25",
+                  "priority": 15
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-07-02T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", overlapReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_RULE_CONFLICT")));
+        assertEquals(Status.PENDING_APPROVAL, changeRequestRepository.findById(overlapReq.getId()).orElseThrow().getStatus());
+
+        // 3. Cùng phạm vi toàn cơ sở + cùng priority 15 nhưng khác tập thứ (MON, TUE) → không chồng lấn → 200 OK
+        PriceRuleChangeRequest disjointWeekdayReq = createChangeRequest(
+                homestay2.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Ưu đãi đầu tuần",
+                  "adjustType": "PERCENT",
+                  "adjustValue": -10,
+                  "weekdays": ["MON", "TUE"],
+                  "startDate": "2048-08-01",
+                  "endDate": "2048-08-31",
+                  "priority": 15
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-07-03T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", disjointWeekdayReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")));
+
+        // 4. Cùng priority 15 nhưng áp dụng riêng 1 phòng thuộc HS2 → khác mức cụ thể → 200 OK
+        RoomType hs2Type = new RoomType();
+        hs2Type.setHomestayId(homestay2.getId());
+        hs2Type.setName("Suite HS2");
+        hs2Type = roomTypeRepository.saveAndFlush(hs2Type);
+        Room hs2Room = createRoom(homestay2.getId(), hs2Type.getId(), "Suite 201", (byte) 4, RoomStatus.ACTIVE);
+
+        PriceRuleChangeRequest roomSpecificSamePriorityReq = createChangeRequest(
+                homestay2.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Giá riêng phòng Suite cuối tuần",
+                  "adjustType": "FIXED_PRICE",
+                  "adjustValue": 1600000,
+                  "weekdays": ["FRI", "SAT"],
+                  "startDate": "2048-08-01",
+                  "endDate": "2048-08-31",
+                  "priority": 15
+                }
+                """.formatted(hs2Room.getId()),
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-07-04T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", roomSpecificSamePriorityReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")));
+
+        // 5. Quy tắc có endDate đã qua ngày hiện tại → 400 INVALID_PRICE_RULE
+        LocalDate yesterday = LocalDate.now().minusDays(2);
+        PriceRuleChangeRequest expiredRangeReq = createChangeRequest(
+                homestay2.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Khuyến mãi đã quá hạn",
+                  "adjustType": "PERCENT",
+                  "adjustValue": -15,
+                  "startDate": "%s",
+                  "endDate": "%s",
+                  "priority": 5
+                }
+                """.formatted(yesterday.minusDays(5), yesterday),
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-07-05T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", expiredRangeReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_PRICE_RULE")));
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-03: phê duyệt UPDATE BASE, UPDATE partial JSON (giữ nguyên tên/thứ) và UPDATE full snapshot (xóa thứ/phạm vi)")
+    void approvesUpdateBasePartialJsonAndFullSnapshotAndRejectsInactiveOrExpiredTarget() throws Exception {
+        // 1. UPDATE BASE: 800k -> 920k + đổi tên
+        PriceRule room1Base = createBaseRule(homestay1.getId(), room1.getId(), "Giá cơ bản cũ", 800_000L);
+        PriceRuleChangeRequest updateBaseReq = createChangeRequest(
+                homestay1.getId(),
+                room1Base.getId(),
+                RequestType.UPDATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Giá cơ bản mới Phòng 301",
+                  "basePrice": 920000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-09-01T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", updateBaseReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.appliedRuleId", is(room1Base.getId().intValue())))
+                .andExpect(jsonPath("$.data.appliedRuleStatus", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.replacedRuleId", nullValue()));
+
+        PriceRule updatedBase = priceRuleRepository.findById(room1Base.getId()).orElseThrow();
+        assertEquals(920_000L, updatedBase.getBasePrice());
+        assertEquals("Giá cơ bản mới Phòng 301", updatedBase.getName());
+
+        // 2. UPDATE ADJUSTMENT dạng partial JSON (chỉ lưu adjustValue & priority như dữ liệu mẫu #2)
+        existingAdjustmentRule.setRoomId(null);
+        existingAdjustmentRule.setName("Cuối tuần");
+        existingAdjustmentRule.setAdjustType(AdjustType.PERCENT);
+        existingAdjustmentRule.setAdjustValue(20L);
+        existingAdjustmentRule.setWeekdays("FRI,SAT");
+        existingAdjustmentRule.setPriority((short) 10);
+        existingAdjustmentRule = priceRuleRepository.saveAndFlush(existingAdjustmentRule);
+
+        PriceRuleChangeRequest partialUpdateReq = createChangeRequest(
+                homestay1.getId(),
+                existingAdjustmentRule.getId(),
+                RequestType.UPDATE,
+                """
+                {
+                  "adjustValue": 25,
+                  "priority": 10
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-09-02T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", partialUpdateReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.appliedRuleId", is(existingAdjustmentRule.getId().intValue())));
+
+        PriceRule afterPartial = priceRuleRepository.findById(existingAdjustmentRule.getId()).orElseThrow();
+        assertEquals("Cuối tuần", afterPartial.getName());
+        assertEquals(AdjustType.PERCENT, afterPartial.getAdjustType());
+        assertEquals(25L, afterPartial.getAdjustValue());
+        assertEquals("FRI,SAT", afterPartial.getWeekdays());
+        assertEquals((short) 10, afterPartial.getPriority());
+
+        // 3. UPDATE ADJUSTMENT dạng full snapshot xóa trắng weekdays và startDate/endDate
+        PriceRuleChangeRequest fullClearReq = createChangeRequest(
+                homestay1.getId(),
+                existingAdjustmentRule.getId(),
+                RequestType.UPDATE,
+                """
+                {
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Phụ thu mọi ngày",
+                  "adjustType": "PERCENT",
+                  "adjustValue": 12,
+                  "priority": 8
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-09-03T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", fullClearReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk());
+
+        PriceRule afterFullClear = priceRuleRepository.findById(existingAdjustmentRule.getId()).orElseThrow();
+        assertEquals("Phụ thu mọi ngày", afterFullClear.getName());
+        assertEquals(12L, afterFullClear.getAdjustValue());
+        assertNull(afterFullClear.getWeekdays());
+        assertNull(afterFullClear.getStartDate());
+        assertNull(afterFullClear.getEndDate());
+        assertNull(afterFullClear.getRoomId());
+
+        // 4. UPDATE mục tiêu đã EXPIRED → 409 PRICE_RULE_CONFLICT
+        PriceRule expiredRule = new PriceRule();
+        expiredRule.setHomestayId(homestay1.getId());
+        expiredRule.setRoomId(null);
+        expiredRule.setRuleType(RuleType.ADJUSTMENT);
+        expiredRule.setName("Quy tắc hết hạn");
+        expiredRule.setAdjustType(AdjustType.PERCENT);
+        expiredRule.setAdjustValue(10L);
+        expiredRule.setPriority((short) 5);
+        expiredRule.setStatus(PriceRule.Status.EXPIRED);
+        expiredRule.setCreatedAt(Instant.now());
+        expiredRule.setUpdatedAt(Instant.now());
+        expiredRule = priceRuleRepository.saveAndFlush(expiredRule);
+
+        PriceRuleChangeRequest updateExpiredReq = createChangeRequest(
+                homestay1.getId(),
+                expiredRule.getId(),
+                RequestType.UPDATE,
+                """
+                {
+                  "ruleType": "ADJUSTMENT",
+                  "name": "Cố sửa quy tắc hết hạn",
+                  "adjustType": "PERCENT",
+                  "adjustValue": 15,
+                  "priority": 5
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-09-04T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", updateExpiredReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_RULE_CONFLICT")));
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-03: phê duyệt DEACTIVATE quy tắc ADJUSTMENT và chặn ngừng quy tắc BASE")
+    void approvesDeactivateAdjustmentAndRejectsDeactivateBase() throws Exception {
+        // 1. DEACTIVATE ADJUSTMENT đang ACTIVE → 200 OK và chuyển price_rules.status = INACTIVE
+        PriceRuleChangeRequest deactivateAdjReq = createChangeRequest(
+                homestay1.getId(),
+                existingAdjustmentRule.getId(),
+                RequestType.DEACTIVATE,
+                """
+                {
+                  "action": "DEACTIVATE"
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-10-01T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", deactivateAdjReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")))
+                .andExpect(jsonPath("$.data.requestType", is("DEACTIVATE")))
+                .andExpect(jsonPath("$.data.appliedRuleId", is(existingAdjustmentRule.getId().intValue())))
+                .andExpect(jsonPath("$.data.appliedRuleStatus", is("INACTIVE")));
+
+        assertEquals(
+                PriceRule.Status.INACTIVE,
+                priceRuleRepository.findById(existingAdjustmentRule.getId()).orElseThrow().getStatus()
+        );
+
+        // 2. DEACTIVATE quy tắc BASE → 409 PRICE_RULE_CONFLICT và giữ nguyên BASE ACTIVE
+        PriceRule room1Base = createBaseRule(homestay1.getId(), room1.getId(), "Giá cơ bản Phòng 301", 800_000L);
+        PriceRuleChangeRequest deactivateBaseReq = createChangeRequest(
+                homestay1.getId(),
+                room1Base.getId(),
+                RequestType.DEACTIVATE,
+                """
+                {
+                  "action": "DEACTIVATE"
+                }
+                """,
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-10-02T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", deactivateBaseReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_RULE_CONFLICT")));
+
+        assertEquals(PriceRule.Status.ACTIVE, priceRuleRepository.findById(room1Base.getId()).orElseThrow().getStatus());
+        assertEquals(Status.PENDING_APPROVAL, changeRequestRepository.findById(deactivateBaseReq.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    @DisplayName("API-DIR-PRICE-03: chặn duyệt lặp (409), 404, sai phạm vi phòng (400) và kiểm soát RBAC (401/403)")
+    void enforcesAlreadyReviewedNotFoundInvalidScopeAndRbacOnApprove() throws Exception {
+        // 1. Duyệt 1 yêu cầu hợp lệ, sau đó gọi duyệt lại lần 2 → 409 PRICE_REQUEST_ALREADY_REVIEWED
+        PriceRuleChangeRequest req = createChangeRequest(
+                homestay1.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Giá cơ bản chuẩn",
+                  "basePrice": 850000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager1.getId(),
+                Instant.parse("2048-11-01T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", req.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")));
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", req.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_REQUEST_ALREADY_REVIEWED")));
+
+        // 2. Yêu cầu đã REJECTED → 409 PRICE_REQUEST_ALREADY_REVIEWED
+        PriceRuleChangeRequest rejectedReq = createChangeRequest(
+                homestay1.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Giá đã bị từ chối",
+                  "basePrice": 900000
+                }
+                """.formatted(room1.getId()),
+                Status.REJECTED,
+                manager1.getId(),
+                Instant.parse("2048-11-02T08:00:00Z"),
+                director.getId(),
+                Instant.parse("2048-11-02T09:00:00Z"),
+                "Không phù hợp"
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", rejectedReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("PRICE_REQUEST_ALREADY_REVIEWED")));
+
+        // 3. Không tìm thấy requestId → 404 PRICE_REQUEST_NOT_FOUND
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", 999999999L)
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("PRICE_REQUEST_NOT_FOUND")));
+
+        // 4. Yêu cầu thuộc HS2 nhưng proposedRule trỏ roomId của HS1 → 400 INVALID_PRICE_RULE
+        PriceRuleChangeRequest crossHomestayReq = createChangeRequest(
+                homestay2.getId(),
+                null,
+                RequestType.CREATE,
+                """
+                {
+                  "roomId": %d,
+                  "ruleType": "BASE",
+                  "name": "Sai cơ sở",
+                  "basePrice": 800000
+                }
+                """.formatted(room1.getId()),
+                Status.PENDING_APPROVAL,
+                manager2.getId(),
+                Instant.parse("2048-11-03T08:00:00Z"),
+                null, null, null
+        );
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", crossHomestayReq.getId())
+                        .header("Authorization", "Bearer " + directorToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_PRICE_RULE")));
+
+        // 5. RBAC: chưa đăng nhập / LOCKED → 401; ADMIN / MANAGER / CUSTOMER → 403
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", crossHomestayReq.getId()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", crossHomestayReq.getId())
+                        .header("Authorization", "Bearer " + lockedDirectorToken))
+                .andExpect(status().isUnauthorized());
+
+        for (String forbiddenToken : new String[]{adminToken, managerToken, customerToken}) {
+            mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", crossHomestayReq.getId())
+                            .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     private Homestay createHomestay(String name, String province, String address, String hotline) {

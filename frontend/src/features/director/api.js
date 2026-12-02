@@ -136,3 +136,12 @@ export async function getDirectorPriceRequestDetailApi(requestId, { signal } = {
   const res = await apiClient.get(`/director/price-rule-change-requests/${requestId}`, { signal });
   return res.data?.data || null;
 }
+
+/**
+ * API-DIR-PRICE-03 (POST): Phê duyệt yêu cầu thay đổi quy tắc giá.
+ * Trong cùng transaction ở backend: chuyển yêu cầu sang APPROVED và tạo/cập nhật/ngừng price_rules.
+ */
+export async function approveDirectorPriceRequestApi(requestId) {
+  const res = await apiClient.post(`/director/price-rule-change-requests/${requestId}/approve`);
+  return res.data?.data || null;
+}

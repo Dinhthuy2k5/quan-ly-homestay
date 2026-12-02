@@ -71,6 +71,26 @@ test('getErrorMessage returns friendly Vietnamese message from error code', () =
   const errPriceConflict = { response: { data: { error: { code: 'PRICE_RULE_CONFLICT' } } } };
   assert.equal(getErrorMessage(errPriceConflict), ERROR_MESSAGES.PRICE_RULE_CONFLICT);
 
+  const errPriceConflictDetail = {
+    response: {
+      data: {
+        error: {
+          code: 'PRICE_RULE_CONFLICT',
+          message: 'Quy tắc giá bị chồng lấn với quy tắc đang áp dụng "Cuối tuần" (#3).',
+        },
+      },
+    },
+  };
+  assert.equal(
+    getErrorMessage(errPriceConflictDetail),
+    'Quy tắc giá bị chồng lấn với quy tắc đang áp dụng "Cuối tuần" (#3).'
+  );
+
+  const errPriceAlreadyReviewed = {
+    response: { data: { error: { code: 'PRICE_REQUEST_ALREADY_REVIEWED' } } },
+  };
+  assert.equal(getErrorMessage(errPriceAlreadyReviewed), ERROR_MESSAGES.PRICE_REQUEST_ALREADY_REVIEWED);
+
   const errHomestayNameExists = { response: { data: { error: { code: 'HOMESTAY_NAME_EXISTS' } } } };
   assert.equal(getErrorMessage(errHomestayNameExists), ERROR_MESSAGES.HOMESTAY_NAME_EXISTS);
 
