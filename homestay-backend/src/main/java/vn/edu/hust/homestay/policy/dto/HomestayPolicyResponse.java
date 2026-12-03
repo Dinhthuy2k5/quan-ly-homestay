@@ -48,6 +48,7 @@ public record HomestayPolicyResponse(
     @Builder
     public record CancellationPolicyDto(
             List<RefundRuleDto> refundRules,
+            int refundProcessingDays,
             String generalPolicyDescription
     ) {}
 

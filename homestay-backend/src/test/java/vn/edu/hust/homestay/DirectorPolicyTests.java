@@ -7,7 +7,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -48,7 +47,6 @@ class DirectorPolicyTests {
     @Autowired private WebApplicationContext context;
     @Autowired private UserRepository userRepository;
     @Autowired private HomestayRepository homestayRepository;
-    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private JwtService jwtService;
 
     private MockMvc mockMvc;
@@ -90,14 +88,8 @@ class DirectorPolicyTests {
     }
 
     @Test
-    @DisplayName("API-DIR-POL-01: trả đầy đủ chính sách toàn công ty gom nhóm đúng thứ tự BOOKING → PAYMENT → STAY → CANCELLATION kèm audit")
+    @DisplayName("API-DIR-POL-01: trả đầy đủ chính sách toàn công ty gom nhóm đúng thứ tự BOOKING → PAYMENT → STAY → CANCELLATION kèm updatedAt UTC")
     void listsAllPoliciesGroupedInDeterministicOrderWithAuditMetadata() throws Exception {
-        // Gắn updated_by trong transaction test cho PAYMENT.deposit_percent để kiểm chứng batch-load updatedByName & ISO UTC updatedAt
-        jdbcTemplate.update(
-                "UPDATE policy_settings SET updated_by = ? WHERE policy_group = 'PAYMENT' AND policy_key = 'deposit_percent'",
-                director.getId()
-        );
-
         MvcResult result = mockMvc.perform(get("/api/v1/director/policies")
                         .header("Authorization", "Bearer " + directorToken))
                 .andExpect(status().isOk())
@@ -136,12 +128,12 @@ class DirectorPolicyTests {
         // Kiểm tra thứ tự các cặp khóa cốt lõi trong nhóm
         assertTrue(keysInOrder.indexOf("BOOKING.min_nights") < keysInOrder.indexOf("BOOKING.max_nights"));
         assertTrue(keysInOrder.indexOf("STAY.check_in_time") < keysInOrder.indexOf("STAY.check_out_deadline"));
+        assertTrue(keysInOrder.indexOf("CANCELLATION.refund_rules") >= 0
+                && keysInOrder.indexOf("CANCELLATION.refund_rules") < keysInOrder.indexOf("CANCELLATION.refund_processing_days"));
 
-        // Kiểm tra đầy đủ trường response và metadata kiểm toán của PAYMENT.deposit_percent
+        // Kiểm tra đầy đủ trường response và mốc updatedAt ISO-8601 UTC của PAYMENT.deposit_percent
         assertNotNull(depositItem);
         assertEquals("INT", depositItem.get("valueType").asText());
-        assertEquals(director.getId().longValue(), depositItem.get("updatedBy").asLong());
-        assertEquals(director.getFullName(), depositItem.get("updatedByName").asText());
         assertTrue(depositItem.get("updatedAt").asText().endsWith("Z"),
                 "updatedAt phải ở chuẩn ISO-8601 UTC có hậu tố Z, thực tế: " + depositItem.get("updatedAt").asText());
     }

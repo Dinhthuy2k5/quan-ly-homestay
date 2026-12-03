@@ -115,9 +115,11 @@ public class HomestayPolicyService {
 
         // 4. Chính sách hủy & hoàn tiền (Cancellation)
         List<RefundRuleDto> refundRules = parseRefundRules(settings.get("CANCELLATION.refund_rules"));
+        int refundProcessingDays = parseInt(settings.get("CANCELLATION.refund_processing_days"), 3);
         String cancellationDesc = "Chính sách hoàn tiền cọc linh hoạt dựa trên số ngày hủy trước thời điểm nhận phòng.";
         CancellationPolicyDto cancellationPolicy = CancellationPolicyDto.builder()
                 .refundRules(refundRules)
+                .refundProcessingDays(refundProcessingDays)
                 .generalPolicyDescription(cancellationDesc)
                 .build();
 

@@ -219,7 +219,13 @@ export function HomestayPolicySection({
 
           <p className="mt-4 flex items-center gap-1.5 text-xs text-[var(--color-muted)] border-t border-[var(--color-border)] pt-3">
             <Info className="h-4 w-4 shrink-0 text-[var(--color-muted)]" />
-            <span>Tiền hoàn lại sẽ được kế toán xử lý chuyển khoản sau khi yêu cầu hủy được xác nhận.</span>
+            <span>
+              Tiền hoàn lại sẽ được xử lý trong vòng{' '}
+              <strong className="text-[var(--color-ink)]">
+                {cancellationPolicy?.refundProcessingDays ?? 3} ngày làm việc
+              </strong>{' '}
+              sau khi yêu cầu hủy được xác nhận.
+            </span>
           </p>
         </div>
 

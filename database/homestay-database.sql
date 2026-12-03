@@ -598,7 +598,8 @@ INSERT INTO policy_settings (policy_group, policy_key, value_type, policy_value,
  ('STAY','check_in_time', 'TIME', '11:00', 'Khách được nhận phòng từ 11:00 trở đi'),
  ('STAY','check_out_deadline', 'TIME', '08:00', 'Khách phải trả phòng không muộn hơn 08:00; mốc 08:00 được tính là hợp lệ'),
  ('STAY','house_rules', 'TEXT', '', 'Nội quy lưu trú'),
- ('CANCELLATION','refund_rules', 'JSON', '[{"days_before_checkin":7,"refund_percent":100},{"days_before_checkin":3,"refund_percent":50},{"days_before_checkin":0,"refund_percent":0}]', 'Các mốc ngày trước check-in và tỷ lệ hoàn tiền; chọn mốc lớn nhất không vượt quá số ngày còn lại');
+ ('CANCELLATION','refund_rules', 'JSON', '[{"days_before_checkin":7,"refund_percent":100},{"days_before_checkin":3,"refund_percent":50},{"days_before_checkin":0,"refund_percent":0}]', 'Các mốc ngày trước check-in và tỷ lệ hoàn tiền; chọn mốc lớn nhất không vượt quá số ngày còn lại'),
+ ('CANCELLATION','refund_processing_days', 'INT', '3', 'Thời hạn xử lý hoàn tiền cọc cho khách sau khi xác nhận hủy đơn (ngày làm việc)');
 
 -- Giá cơ bản: mỗi phòng có một dòng price_rules với rule_type='BASE', là giá cho một đêm.
 -- Các giá trị cơ bản không seed ở đây vì mỗi homestay/phòng sẽ có mức giá riêng.

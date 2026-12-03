@@ -17,7 +17,6 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
-  User as UserIcon,
   X,
 } from 'lucide-react';
 import { getDirectorPoliciesApi } from '../api';
@@ -143,6 +142,12 @@ const POLICY_KEY_META = {
   'CANCELLATION.refund_rules': {
     label: 'Biểu tỷ lệ hoàn tiền cọc theo mốc hủy',
     formatValue: (val) => val,
+  },
+  'CANCELLATION.refund_processing_days': {
+    label: 'Thời hạn xử lý hoàn tiền cọc',
+    helper: 'Cam kết thời gian hoàn lại tiền cọc vào tài khoản khách sau khi đơn được xác nhận hủy.',
+    formatValue: (val) => `${val} ngày làm việc`,
+    emphasis: true,
   },
 };
 
@@ -326,6 +331,7 @@ function buildExecutiveHighlights(allItems) {
   const { valid: refundValid, rules: refundRules } = parseRefundRulesForDisplay(
     valMap['CANCELLATION.refund_rules']
   );
+  const refundProcessingDays = valMap['CANCELLATION.refund_processing_days'];
   const fullRefundRule = refundValid ? refundRules.find((r) => r.percent >= 100) : null;
   const topRefundRule = refundValid ? refundRules[0] : null;
 
@@ -356,7 +362,9 @@ function buildExecutiveHighlights(allItems) {
           ? `Tối đa ${topRefundRule.percent}%`
           : 'Chưa cấu hình',
       detail: refundValid
-        ? `${refundRules.length} mốc hoàn tiền trước ngày nhận phòng`
+        ? refundProcessingDays
+          ? `${refundRules.length} mốc hoàn tiền · Xử lý trong ${refundProcessingDays} ngày làm việc`
+          : `${refundRules.length} mốc hoàn tiền trước ngày nhận phòng`
         : 'Chưa có mốc hoàn cọc hợp lệ',
     },
   };
@@ -401,7 +409,6 @@ function TechnicalKeyBadge({ policy }) {
       {policy.updatedAt && (
         <span className="tabular-nums">
           · Cập nhật {formatDateTime(policy.updatedAt)}
-          {policy.updatedByName ? ` (${policy.updatedByName})` : ''}
         </span>
       )}
     </div>
@@ -425,15 +432,6 @@ function PolicySettingRow({ policy, showTechnical }) {
         {descriptionText && (
           <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted)]">
             {descriptionText}
-          </p>
-        )}
-        {!showTechnical && policy.updatedByName && (
-          <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-[var(--color-muted)] tabular-nums">
-            <UserIcon className="h-3 w-3" aria-hidden="true" />
-            <span>
-              Cập nhật bởi {policy.updatedByName}
-              {policy.updatedAt ? ` · ${formatDateTime(policy.updatedAt)}` : ''}
-            </span>
           </p>
         )}
         {showTechnical && <TechnicalKeyBadge policy={policy} />}
@@ -1173,12 +1171,10 @@ export function DirectorPoliciesPage() {
 
                   {latestAudit?.updatedAt && (
                     <div className="text-left text-[11px] text-[var(--color-muted)] sm:text-right tabular-nums">
-                      <p>
-                        {latestAudit.updatedByName
-                          ? `Cập nhật bởi ${latestAudit.updatedByName}`
-                          : 'Cấu hình hệ thống'}
+                      <p>Cập nhật gần nhất</p>
+                      <p className="font-medium text-[var(--color-body)]">
+                        {formatDateTime(latestAudit.updatedAt)}
                       </p>
-                      <p>{formatDateTime(latestAudit.updatedAt)}</p>
                     </div>
                   )}
                 </div>
@@ -1187,20 +1183,27 @@ export function DirectorPoliciesPage() {
                 <div className="px-5 py-4 sm:py-5">
                   {group === 'CANCELLATION' ? (
                     <div className="space-y-4">
-                      {items.map((policy) =>
-                        policy.policyKey === 'refund_rules' ? (
+                      {items
+                        .filter((policy) => policy.policyKey === 'refund_rules')
+                        .map((policy) => (
                           <CancellationRefundTimeline
                             key={policy.id || policy.policyKey}
                             policy={policy}
                             showTechnical={showTechnical}
                           />
-                        ) : (
-                          <PolicySettingRow
-                            key={policy.id || policy.policyKey}
-                            policy={policy}
-                            showTechnical={showTechnical}
-                          />
-                        )
+                        ))}
+                      {items.some((policy) => policy.policyKey !== 'refund_rules') && (
+                        <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)] pt-1">
+                          {items
+                            .filter((policy) => policy.policyKey !== 'refund_rules')
+                            .map((policy) => (
+                              <PolicySettingRow
+                                key={policy.id || policy.policyKey}
+                                policy={policy}
+                                showTechnical={showTechnical}
+                              />
+                            ))}
+                        </div>
                       )}
                     </div>
                   ) : group === 'STAY' ? (

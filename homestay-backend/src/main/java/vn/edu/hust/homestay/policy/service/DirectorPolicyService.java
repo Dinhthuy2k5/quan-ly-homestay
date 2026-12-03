@@ -2,8 +2,6 @@ package vn.edu.hust.homestay.policy.service;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.hust.homestay.auth.entity.User;
-import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import vn.edu.hust.homestay.policy.dto.DirectorPolicySettingResponse;
 import vn.edu.hust.homestay.policy.entity.PolicySetting;
@@ -12,18 +10,15 @@ import vn.edu.hust.homestay.policy.repository.PolicySettingRepository;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * Service quản lý chính sách toàn công ty dành cho Giám đốc (DIRECTOR):
  * - API-DIR-POL-01: GET /api/v1/director/policies — trả danh sách policy_settings đã lưu,
- *   sắp xếp gom nhóm theo policyGroup và thứ tự nghiệp vụ ổn định, kèm thông tin người cập nhật cuối.
+ *   sắp xếp gom nhóm theo policyGroup và thứ tự nghiệp vụ ổn định.
  */
 @Service
 public class DirectorPolicyService {
@@ -60,18 +55,14 @@ public class DirectorPolicyService {
             Map.entry("STAY.check_in_time", 0),
             Map.entry("STAY.check_out_deadline", 1),
             Map.entry("STAY.house_rules", 2),
-            Map.entry("CANCELLATION.refund_rules", 0)
+            Map.entry("CANCELLATION.refund_rules", 0),
+            Map.entry("CANCELLATION.refund_processing_days", 1)
     );
 
     private final PolicySettingRepository policySettingRepository;
-    private final UserRepository userRepository;
 
-    public DirectorPolicyService(
-            PolicySettingRepository policySettingRepository,
-            UserRepository userRepository
-    ) {
+    public DirectorPolicyService(PolicySettingRepository policySettingRepository) {
         this.policySettingRepository = policySettingRepository;
-        this.userRepository = userRepository;
     }
 
     /**
@@ -92,20 +83,6 @@ public class DirectorPolicyService {
             return List.of();
         }
 
-        // Tập userId của người cập nhật gần nhất để nạp batch họ tên (tránh truy vấn N+1)
-        Set<Long> updaterIds = new HashSet<>();
-        for (PolicySetting setting : rows) {
-            if (setting.getUpdatedBy() != null) {
-                updaterIds.add(setting.getUpdatedBy());
-            }
-        }
-
-        // Map: userId -> họ tên tài khoản đã cập nhật chính sách gần nhất
-        Map<Long, String> updaterNameById = updaterIds.isEmpty()
-                ? Map.of()
-                : userRepository.findAllById(updaterIds).stream()
-                        .collect(Collectors.toMap(User::getId, User::getFullName, (a, b) -> a));
-
         // Bộ so sánh gom nhóm theo policyGroup trước, sau đó sắp xếp theo thứ tự key nghiệp vụ
         Comparator<PolicySetting> comparator = Comparator
                 .comparingInt((PolicySetting s) -> GROUP_ORDER.getOrDefault(s.getPolicyGroup(), Integer.MAX_VALUE))
@@ -116,21 +93,15 @@ public class DirectorPolicyService {
 
         return rows.stream()
                 .sorted(comparator)
-                .map(setting -> toResponse(setting, updaterNameById))
+                .map(this::toResponse)
                 .toList();
     }
 
     /** Chuyển đổi một bản ghi PolicySetting sang DTO, quy đổi updatedAt (DATETIME UTC) sang Instant chuẩn ISO-8601. */
-    private DirectorPolicySettingResponse toResponse(
-            PolicySetting setting,
-            Map<Long, String> updaterNameById
-    ) {
+    private DirectorPolicySettingResponse toResponse(PolicySetting setting) {
         Instant updatedAtUtc = setting.getUpdatedAt() == null
                 ? null
                 : setting.getUpdatedAt().toInstant(ZoneOffset.UTC);
-        String updaterName = setting.getUpdatedBy() == null
-                ? null
-                : updaterNameById.get(setting.getUpdatedBy());
 
         return new DirectorPolicySettingResponse(
                 setting.getId(),
@@ -139,8 +110,6 @@ public class DirectorPolicyService {
                 setting.getValueType(),
                 setting.getPolicyValue(),
                 setting.getDescription(),
-                setting.getUpdatedBy(),
-                updaterName,
                 updatedAtUtc
         );
     }
