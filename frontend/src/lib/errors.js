@@ -15,6 +15,8 @@ export const ERROR_MESSAGES = {
   HOMESTAY_SCOPE_VIOLATION: 'Bạn không có quyền thao tác trên homestay này.',
   HOMESTAY_NOT_ASSIGNED: 'Tài khoản quản lý của bạn chưa được gán homestay.',
   HOMESTAY_NOT_FOUND: 'Không tìm thấy homestay được yêu cầu.',
+  INVALID_HOMESTAY_ID: 'Mã homestay không hợp lệ.',
+  INVALID_CATEGORY_ID: 'Mã danh mục chi phí không hợp lệ.',
   HOMESTAY_NAME_EXISTS: 'Tên homestay đã tồn tại tại tỉnh/thành phố này. Vui lòng chọn tên khác.',
   HOMESTAY_HAS_ACTIVE_BOOKINGS: 'Homestay vẫn còn đơn đặt phòng đang hoạt động hoặc chưa hoàn tất, không thể tạm ngừng.',
   HOMESTAY_ALREADY_ASSIGNED: 'Quản lý này đang phụ trách một cơ sở khác. Vui lòng gỡ phân công cũ trước.',

@@ -1,9 +1,15 @@
 import React from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Building2, ChevronRight, CircleDollarSign, ScrollText, ShieldCheck } from 'lucide-react';
+import { BarChart3, Building2, ChevronRight, CircleDollarSign, ScrollText, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../auth/context/useAuth';
 
 const DIRECTOR_NAV_ITEMS = [
+  {
+    to: '/director/reports',
+    label: 'Báo cáo công ty',
+    icon: BarChart3,
+    end: false,
+  },
   {
     to: '/director/homestays',
     label: 'Quản lý cơ sở',
@@ -144,7 +150,7 @@ export function DirectorLayout() {
               <span>Khu vực Giám đốc</span>
             </div>
             <p className="leading-relaxed">
-              Quản lý toàn bộ cơ sở homestay, phân công Quản lý, phê duyệt quy tắc giá phòng và quản lý chính sách toàn công ty.
+              Theo dõi báo cáo vận hành toàn công ty, quản lý cơ sở homestay, phân công Quản lý, phê duyệt quy tắc giá phòng và quản lý chính sách chung.
             </p>
           </div>
         </aside>

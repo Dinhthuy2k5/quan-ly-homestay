@@ -1,0 +1,341 @@
+package vn.edu.hust.homestay;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+import vn.edu.hust.homestay.auth.entity.Role;
+import vn.edu.hust.homestay.auth.entity.User;
+import vn.edu.hust.homestay.auth.entity.UserStatus;
+import vn.edu.hust.homestay.auth.repository.UserRepository;
+import vn.edu.hust.homestay.auth.security.JwtService;
+import vn.edu.hust.homestay.booking.entity.Booking;
+import vn.edu.hust.homestay.booking.entity.Booking.BookingStatus;
+import vn.edu.hust.homestay.booking.entity.BookingRoom;
+import vn.edu.hust.homestay.booking.entity.BookingRoomNight;
+import vn.edu.hust.homestay.booking.repository.BookingRepository;
+import vn.edu.hust.homestay.booking.repository.BookingRoomNightRepository;
+import vn.edu.hust.homestay.booking.repository.BookingRoomRepository;
+import vn.edu.hust.homestay.homestay.entity.Homestay;
+import vn.edu.hust.homestay.homestay.entity.Homestay.HomestayStatus;
+import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
+import vn.edu.hust.homestay.room.entity.Room;
+import vn.edu.hust.homestay.room.entity.Room.RoomStatus;
+import vn.edu.hust.homestay.room.repository.RoomRepository;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Kiểm thử tích hợp cho API-REPORT-DIR-01 (GET /api/v1/director/reports/overview).
+ */
+@SpringBootTest
+@Transactional
+class DirectorReportTests {
+
+    private static final ZoneId BUSINESS_TIME_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
+    @Autowired private WebApplicationContext context;
+    @Autowired private UserRepository userRepository;
+    @Autowired private HomestayRepository homestayRepository;
+    @Autowired private RoomRepository roomRepository;
+    @Autowired private BookingRepository bookingRepository;
+    @Autowired private BookingRoomRepository bookingRoomRepository;
+    @Autowired private BookingRoomNightRepository bookingRoomNightRepository;
+    @Autowired private JwtService jwtService;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private MockMvc mockMvc;
+
+    private User director;
+    private User maiChauManager;
+    private User mocChauManager;
+    private String directorToken;
+    private String maiChauManagerToken;
+    private String adminToken;
+    private String customerToken;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(SecurityMockMvcConfigurers.springSecurity())
+                .build();
+
+        director = createTempUser("director-rpt", Role.DIRECTOR, UserStatus.ACTIVE);
+        User admin = createTempUser("admin-rpt", Role.ADMIN, UserStatus.ACTIVE);
+        User customer = createTempUser("customer-rpt", Role.CUSTOMER, UserStatus.ACTIVE);
+        maiChauManager = userRepository.findByEmail("manager.maichau@homestay.vn").orElseThrow();
+        mocChauManager = userRepository.findByEmail("manager.mocchau@homestay.vn").orElseThrow();
+
+        directorToken = jwtService.generateAccessToken(director);
+        maiChauManagerToken = jwtService.generateAccessToken(maiChauManager);
+        adminToken = jwtService.generateAccessToken(admin);
+        customerToken = jwtService.generateAccessToken(customer);
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-01: tổng hợp toàn công ty, giữ cả cơ sở INACTIVE/0 đơn và khớp tuyệt đối với MGR-01")
+    void overviewAggregatesCompanyWideAndReconcilesWithManagerReport() throws Exception {
+        List<Room> maiChauRooms = roomRepository.findByHomestayIdAndStatus(
+                maiChauManager.getHomestayId(), RoomStatus.ACTIVE);
+        List<Room> mocChauRooms = roomRepository.findByHomestayIdAndStatus(
+                mocChauManager.getHomestayId(), RoomStatus.ACTIVE);
+        assertTrue(maiChauRooms.size() >= 4, "Cần ít nhất 4 phòng ACTIVE tại Mai Châu");
+        assertTrue(mocChauRooms.size() >= 2, "Cần ít nhất 2 phòng ACTIVE tại Mộc Châu");
+
+        // Tạo thêm 1 cơ sở INACTIVE không có phòng/booking để xác nhận vẫn xuất hiện trong byHomestay
+        Homestay inactiveHomestay = new Homestay();
+        inactiveHomestay.setName("Tam Ngung Report " + UUID.randomUUID().toString().substring(0, 6));
+        inactiveHomestay.setProvince("Ninh Bình");
+        inactiveHomestay.setAddress("123 Tràng An");
+        inactiveHomestay.setHotlinePhone("0912345678");
+        inactiveHomestay.setStatus(HomestayStatus.INACTIVE);
+        inactiveHomestay = homestayRepository.saveAndFlush(inactiveHomestay);
+
+        // Kỳ kiểm thử xa trong tương lai để tách biệt hoàn toàn với dữ liệu seed hiện tại
+        LocalDate fromDate = LocalDate.of(2046, 5, 10);
+        LocalDate toDate = LocalDate.of(2046, 5, 11);
+
+        // Cơ sở Mai Châu: 3 booking hợp lệ trong kỳ (4 đêm-phòng), 2 check-in, 2 check-out (tính cả CHECKOUT-ON-START)
+        createBookingWithNights(maiChauManager, maiChauRooms.get(0), BookingStatus.CONFIRMED,
+                fromDate.minusDays(1), toDate.plusDays(1)); // giao kỳ: 2 đêm trong kỳ, check-in trước kỳ, check-out sau kỳ
+        createBookingWithNights(maiChauManager, maiChauRooms.get(1), BookingStatus.CHECKED_IN,
+                fromDate, fromDate.plusDays(1));             // 1 đêm, 1 check-in, 1 check-out
+        createBookingWithNights(maiChauManager, maiChauRooms.get(2), BookingStatus.CHECKED_OUT,
+                toDate, toDate.plusDays(1));                 // 1 đêm, 1 check-in, check-out sau kỳ
+        createBookingWithNights(maiChauManager, maiChauRooms.get(3), BookingStatus.CONFIRMED,
+                fromDate.minusDays(2), fromDate);            // trả phòng đúng ngày fromDate -> chỉ tính 1 check-out
+        createBookingWithNights(maiChauManager, maiChauRooms.get(3), BookingStatus.PENDING_APPROVAL,
+                fromDate, fromDate.plusDays(1));             // không tính vì đang chờ duyệt
+
+        // Cơ sở Mộc Châu: 1 booking hợp lệ (2 đêm-phòng), 1 check-in, 0 check-out
+        createBookingWithNights(mocChauManager, mocChauRooms.get(0), BookingStatus.CONFIRMED,
+                fromDate, toDate.plusDays(1));
+
+        // 1. Gọi API-REPORT-DIR-01 toàn công ty
+        MvcResult dirResult = mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.fromDate", is(fromDate.toString())))
+                .andExpect(jsonPath("$.data.toDate", is(toDate.toString())))
+                .andExpect(jsonPath("$.data.homestayId", nullValue()))
+                .andExpect(jsonPath("$.data.bookingCount", is(4)))
+                .andExpect(jsonPath("$.data.checkIns", is(3)))
+                .andExpect(jsonPath("$.data.checkOuts", is(2)))
+                .andExpect(jsonPath("$.data.occupiedRoomNights", is(6)))
+                .andReturn();
+
+        JsonNode data = objectMapper.readTree(dirResult.getResponse().getContentAsString()).path("data");
+        JsonNode byHomestay = data.path("byHomestay");
+        assertTrue(byHomestay.isArray());
+        assertEquals(data.path("homestayCount").asLong(), byHomestay.size());
+
+        // Map: homestayId -> JsonNode phần tử trong byHomestay để kiểm tra đối soát
+        Map<Long, JsonNode> itemByHomestayId = new HashMap<>();
+        long sumActiveHomestays = 0L;
+        long sumBookings = 0L;
+        long sumCheckIns = 0L;
+        long sumCheckOuts = 0L;
+        long sumActiveRooms = 0L;
+        long sumTotalRooms = 0L;
+        long sumOccupiedNights = 0L;
+
+        for (JsonNode item : byHomestay) {
+            itemByHomestayId.put(item.path("homestayId").asLong(), item);
+            if ("ACTIVE".equals(item.path("status").asText())) {
+                sumActiveHomestays++;
+            }
+            sumBookings += item.path("bookingCount").asLong();
+            sumCheckIns += item.path("checkIns").asLong();
+            sumCheckOuts += item.path("checkOuts").asLong();
+            sumActiveRooms += item.path("activeRooms").asLong();
+            sumTotalRooms += item.path("totalRooms").asLong();
+            sumOccupiedNights += item.path("occupiedRoomNights").asLong();
+        }
+
+        // Tổng công ty phải khớp tuyệt đối tổng các dòng trong byHomestay
+        assertEquals(sumActiveHomestays, data.path("activeHomestays").asLong());
+        assertEquals(sumBookings, data.path("bookingCount").asLong());
+        assertEquals(sumCheckIns, data.path("checkIns").asLong());
+        assertEquals(sumCheckOuts, data.path("checkOuts").asLong());
+        assertEquals(sumActiveRooms, data.path("activeRooms").asLong());
+        assertEquals(sumTotalRooms, data.path("totalRooms").asLong());
+        assertEquals(sumOccupiedNights, data.path("occupiedRoomNights").asLong());
+
+        // Cơ sở INACTIVE không có đơn/phòng vẫn phải xuất hiện đủ trong breakdown
+        JsonNode inactiveItem = itemByHomestayId.get(inactiveHomestay.getId());
+        assertNotNull(inactiveItem, "Cơ sở INACTIVE có 0 đơn vẫn phải có trong byHomestay");
+        assertEquals("INACTIVE", inactiveItem.path("status").asText());
+        assertEquals("Ninh Bình", inactiveItem.path("province").asText());
+        assertEquals(0L, inactiveItem.path("bookingCount").asLong());
+        assertEquals(0L, inactiveItem.path("occupiedRoomNights").asLong());
+
+        // 2. Đối soát trực tiếp với API-REPORT-MGR-01 của Mai Châu trên cùng khoảng ngày
+        MvcResult mgrResult = mockMvc.perform(get("/api/v1/manager/reports/overview")
+                        .header("Authorization", "Bearer " + maiChauManagerToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString()))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode mgrData = objectMapper.readTree(mgrResult.getResponse().getContentAsString()).path("data");
+        JsonNode maiChauDirItem = itemByHomestayId.get(maiChauManager.getHomestayId());
+        assertNotNull(maiChauDirItem);
+        assertEquals(mgrData.path("bookingCount").asLong(), maiChauDirItem.path("bookingCount").asLong());
+        assertEquals(mgrData.path("checkIns").asLong(), maiChauDirItem.path("checkIns").asLong());
+        assertEquals(mgrData.path("checkOuts").asLong(), maiChauDirItem.path("checkOuts").asLong());
+        assertEquals(mgrData.path("activeRooms").asLong(), maiChauDirItem.path("activeRooms").asLong());
+        assertEquals(mgrData.path("totalRooms").asLong(), maiChauDirItem.path("totalRooms").asLong());
+        assertEquals(mgrData.path("occupiedRoomNights").asLong(), maiChauDirItem.path("occupiedRoomNights").asLong());
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-01: mặc định từ ngày 1 tháng hiện tại đến hôm nay (GMT+7) và hỗ trợ lọc theo homestayId")
+    void overviewDefaultsDateRangeAndSupportsHomestayFilter() throws Exception {
+        LocalDate today = LocalDate.now(BUSINESS_TIME_ZONE);
+        long maiChauId = maiChauManager.getHomestayId();
+        long expectedActiveRooms = roomRepository.countByHomestayIdAndStatus(maiChauId, RoomStatus.ACTIVE);
+        long expectedTotalRooms = roomRepository.countByHomestayId(maiChauId);
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", String.valueOf(maiChauId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.fromDate", is(today.withDayOfMonth(1).toString())))
+                .andExpect(jsonPath("$.data.toDate", is(today.toString())))
+                .andExpect(jsonPath("$.data.homestayId", is((int) maiChauId)))
+                .andExpect(jsonPath("$.data.homestayCount", is(1)))
+                .andExpect(jsonPath("$.data.activeRooms", is((int) expectedActiveRooms)))
+                .andExpect(jsonPath("$.data.totalRooms", is((int) expectedTotalRooms)))
+                .andExpect(jsonPath("$.data.byHomestay", hasSize(1)))
+                .andExpect(jsonPath("$.data.byHomestay[0].homestayId", is((int) maiChauId)));
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-01: kiểm tra biên lỗi INVALID_DATE_RANGE, INVALID_HOMESTAY_ID và HOMESTAY_NOT_FOUND")
+    void overviewValidatesQueryParams() throws Exception {
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", "2046-05-15")
+                        .param("toDate", "2046-05-10"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_DATE_RANGE")));
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", "10/05/2046"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_DATE_RANGE")));
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_HOMESTAY_ID")));
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_HOMESTAY_ID")));
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", "999999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("HOMESTAY_NOT_FOUND")));
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-01: chỉ DIRECTOR được phép truy cập; từ chối chưa đăng nhập, MANAGER, ADMIN và CUSTOMER")
+    void overviewEnforcesDirectorRbac() throws Exception {
+        mockMvc.perform(get("/api/v1/director/reports/overview"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + maiChauManagerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/director/reports/overview")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+    }
+
+    private User createTempUser(String prefix, Role role, UserStatus status) {
+        User user = new User();
+        user.setEmail(prefix + "-" + UUID.randomUUID() + "@homestay.test");
+        user.setPasswordHash("test-only");
+        user.setFullName("Test " + role.name());
+        user.setPhone("098" + UUID.randomUUID().toString().replace("-", "").substring(0, 7));
+        user.setRole(role);
+        user.setStatus(status);
+        return userRepository.saveAndFlush(user);
+    }
+
+    private Booking createBookingWithNights(
+            User creator,
+            Room room,
+            BookingStatus status,
+            LocalDate checkIn,
+            LocalDate checkOut
+    ) {
+        Booking booking = new Booking();
+        booking.setCode("DRP-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
+        booking.setHomestayId(room.getHomestayId());
+        booking.setContactName("Director report test");
+        booking.setContactPhone("0901234567");
+        booking.setCheckInDate(checkIn);
+        booking.setCheckOutDate(checkOut);
+        booking.setGuestCount((short) 2);
+        booking.setStatus(status);
+        booking.setRoomTotalPrice(200_000L);
+        booking.setDepositAmount(60_000L);
+        booking.setHoldExpiresAt(LocalDateTime.now(ZoneOffset.UTC).plusDays(1));
+        booking.setCreatedBy(creator.getId());
+        booking.setPolicySnapshot("{}");
+        if (status == BookingStatus.CONFIRMED || status == BookingStatus.CHECKED_IN || status == BookingStatus.CHECKED_OUT) {
+            booking.setApprovedBy(creator.getId());
+            booking.setApprovedAt(Instant.now());
+        }
+        Booking saved = bookingRepository.saveAndFlush(booking);
+        bookingRoomRepository.saveAndFlush(new BookingRoom(saved.getId(), room.getHomestayId(), room.getId()));
+        for (LocalDate stayDate = checkIn; stayDate.isBefore(checkOut); stayDate = stayDate.plusDays(1)) {
+            bookingRoomNightRepository.saveAndFlush(new BookingRoomNight(
+                    room.getId(), stayDate, saved.getId(), room.getHomestayId(), 200_000L, "BASE"));
+        }
+        return saved;
+    }
+}

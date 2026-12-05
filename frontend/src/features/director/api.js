@@ -190,3 +190,22 @@ export async function updateDirectorPolicyApi(policyGroup, policyKey, { valueTyp
   );
   return res.data?.data || null;
 }
+
+/**
+ * API-REPORT-DIR-01 (GET): Báo cáo tổng quan toàn công ty theo kỳ [fromDate, toDate],
+ * hỗ trợ lọc tùy chọn theo homestayId và trả phân rã theo từng cơ sở (byHomestay).
+ */
+export async function getDirectorReportOverviewApi({
+  fromDate,
+  toDate,
+  homestayId,
+  signal,
+} = {}) {
+  const params = {};
+  if (fromDate) params.fromDate = fromDate;
+  if (toDate) params.toDate = toDate;
+  if (homestayId) params.homestayId = Number(homestayId);
+
+  const res = await apiClient.get('/director/reports/overview', { params, signal });
+  return res.data?.data || null;
+}

@@ -42,6 +42,7 @@ import DirectorLayout from './features/director/layouts/DirectorLayout';
 import DirectorHomestaysPage from './features/director/pages/DirectorHomestaysPage';
 import DirectorPriceRequestsPage from './features/director/pages/DirectorPriceRequestsPage';
 import DirectorPoliciesPage from './features/director/pages/DirectorPoliciesPage';
+import DirectorReportsPage from './features/director/pages/DirectorReportsPage';
 
 function SearchResultsRoute() {
   const location = useLocation();
@@ -152,7 +153,7 @@ export function App() {
               <Route path="reports" element={<ManagerReportOverviewPage />} />
             </Route>
 
-            {/* Khu vực Giám đốc (Director: API-DIR-HS-01..03, API-DIR-PRICE-01..04, API-DIR-POL-01) */}
+            {/* Khu vực Giám đốc (Director: API-DIR-HS, API-DIR-PRICE, API-DIR-POL, API-REPORT-DIR) */}
             <Route
               path="/director"
               element={
@@ -161,7 +162,8 @@ export function App() {
                 </ProtectedRoute>
               }
             >
-              <Route index element={<Navigate to="homestays" replace />} />
+              <Route index element={<Navigate to="reports" replace />} />
+              <Route path="reports" element={<DirectorReportsPage />} />
               <Route path="homestays" element={<DirectorHomestaysPage />} />
               <Route path="price-requests" element={<DirectorPriceRequestsPage />} />
               <Route path="policies" element={<DirectorPoliciesPage />} />
