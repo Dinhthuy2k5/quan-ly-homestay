@@ -96,6 +96,26 @@ test('getErrorMessage returns friendly Vietnamese message from error code', () =
   };
   assert.equal(getErrorMessage(errRejectionReasonRequired), ERROR_MESSAGES.REJECTION_REASON_REQUIRED);
 
+  const errPolicyNotFound = {
+    response: { data: { error: { code: 'POLICY_NOT_FOUND' } } },
+  };
+  assert.equal(getErrorMessage(errPolicyNotFound), ERROR_MESSAGES.POLICY_NOT_FOUND);
+
+  const errInvalidPolicyValueDetail = {
+    response: {
+      data: {
+        error: {
+          code: 'INVALID_POLICY_VALUE',
+          message: 'Số đêm tối thiểu (10) không được lớn hơn số đêm tối đa hiện tại (5)',
+        },
+      },
+    },
+  };
+  assert.equal(
+    getErrorMessage(errInvalidPolicyValueDetail),
+    'Số đêm tối thiểu (10) không được lớn hơn số đêm tối đa hiện tại (5)'
+  );
+
   const errHomestayNameExists = { response: { data: { error: { code: 'HOMESTAY_NAME_EXISTS' } } } };
   assert.equal(getErrorMessage(errHomestayNameExists), ERROR_MESSAGES.HOMESTAY_NAME_EXISTS);
 

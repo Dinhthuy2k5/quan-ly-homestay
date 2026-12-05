@@ -169,3 +169,24 @@ export async function getDirectorPoliciesApi({ policyGroup, signal } = {}) {
   const res = await apiClient.get('/director/policies', { params, signal });
   return Array.isArray(res.data?.data) ? res.data.data : [];
 }
+
+/**
+ * API-DIR-POL-02 (PUT): Cập nhật giá trị và mô tả (tùy chọn) cho một chính sách toàn công ty.
+ * Backend giữ nguyên valueType bất biến và kiểm tra miền giá trị cùng ràng buộc chéo liên key.
+ */
+export async function updateDirectorPolicyApi(policyGroup, policyKey, { valueType, policyValue, description }) {
+  const payload = {
+    policyValue: policyValue ?? '',
+  };
+  if (valueType) {
+    payload.valueType = valueType;
+  }
+  if (description !== undefined) {
+    payload.description = description;
+  }
+  const res = await apiClient.put(
+    `/director/policies/${encodeURIComponent(policyGroup)}/${encodeURIComponent(policyKey)}`,
+    payload
+  );
+  return res.data?.data || null;
+}

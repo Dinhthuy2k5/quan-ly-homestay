@@ -63,6 +63,8 @@ export const ERROR_MESSAGES = {
   PRICE_RULE_INVALID_ADJUST_VALUE: 'Giá trị điều chỉnh phải lớn hơn 0.',
   PRICE_RULE_NAME_REQUIRED: 'Tên quy tắc giá điều chỉnh không được để trống.',
   PRICE_RULE_NOT_FOUND: 'Không tìm thấy quy tắc giá.',
+  POLICY_NOT_FOUND: 'Không tìm thấy cấu hình chính sách được yêu cầu.',
+  INVALID_POLICY_VALUE: 'Giá trị chính sách không hợp lệ. Vui lòng kiểm tra lại.',
   FILE_TOO_LARGE: 'Tệp tải lên vượt quá dung lượng cho phép.',
   UNSUPPORTED_MEDIA_TYPE: 'Định dạng tệp không được hỗ trợ.',
   EXPENSE_CATEGORY_NOT_FOUND: 'Danh mục chi phí không tồn tại hoặc không thuộc homestay của bạn.',
@@ -96,7 +98,8 @@ export function getErrorMessage(err) {
       serverError?.code === 'ACCOUNT_LOCKED' ||
       serverError?.code === 'INVALID_DATE_RANGE' ||
       serverError?.code === 'PRICE_RULE_CONFLICT' ||
-      serverError?.code === 'INVALID_PRICE_RULE') &&
+      serverError?.code === 'INVALID_PRICE_RULE' ||
+      serverError?.code === 'INVALID_POLICY_VALUE') &&
     serverError?.message
   ) {
     return serverError.message;

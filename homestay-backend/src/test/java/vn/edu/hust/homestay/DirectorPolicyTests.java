@@ -7,6 +7,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -21,11 +22,15 @@ import vn.edu.hust.homestay.auth.security.JwtService;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.entity.Homestay.HomestayStatus;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
+import vn.edu.hust.homestay.policy.entity.PolicySetting;
+import vn.edu.hust.homestay.policy.repository.PolicySettingRepository;
+import vn.edu.hust.homestay.policy.service.HomestayPolicyService;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasSize;
@@ -34,11 +39,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Kiểm thử tích hợp cho API-DIR-POL-01 (GET /api/v1/director/policies) — Xem chính sách toàn công ty của Giám đốc.
+ * Kiểm thử tích hợp cho API-DIR-POL-01 (GET /api/v1/director/policies)
+ * và API-DIR-POL-02 (PUT /api/v1/director/policies/{group}/{key}) của Giám đốc.
  */
 @SpringBootTest
 @Transactional
@@ -47,11 +54,14 @@ class DirectorPolicyTests {
     @Autowired private WebApplicationContext context;
     @Autowired private UserRepository userRepository;
     @Autowired private HomestayRepository homestayRepository;
+    @Autowired private PolicySettingRepository policySettingRepository;
+    @Autowired private HomestayPolicyService homestayPolicyService;
     @Autowired private JwtService jwtService;
 
     private MockMvc mockMvc;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    private Homestay homestay;
     private User director;
     private String directorToken;
     private String lockedDirectorToken;
@@ -72,12 +82,12 @@ class DirectorPolicyTests {
         hs.setAddress("Mai Châu");
         hs.setHotlinePhone("02183889999");
         hs.setStatus(HomestayStatus.ACTIVE);
-        hs = homestayRepository.saveAndFlush(hs);
+        homestay = homestayRepository.saveAndFlush(hs);
 
         director = createUser(Role.DIRECTOR, UserStatus.ACTIVE, null, "Giám Đốc Chính Sách " + tag);
         User lockedDirector = createUser(Role.DIRECTOR, UserStatus.LOCKED, null, "Giám Đốc Khóa " + tag);
         User admin = createUser(Role.ADMIN, UserStatus.ACTIVE, null, "Admin " + tag);
-        User manager = createUser(Role.MANAGER, UserStatus.ACTIVE, hs.getId(), "Quản Lý " + tag);
+        User manager = createUser(Role.MANAGER, UserStatus.ACTIVE, homestay.getId(), "Quản Lý " + tag);
         User customer = createUser(Role.CUSTOMER, UserStatus.ACTIVE, null, "Khách Hàng " + tag);
 
         directorToken = jwtService.generateAccessToken(director);
@@ -186,6 +196,325 @@ class DirectorPolicyTests {
         for (String forbiddenToken : new String[]{adminToken, managerToken, customerToken}) {
             mockMvc.perform(get("/api/v1/director/policies")
                             .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    @DisplayName("API-DIR-POL-02: cập nhật giá trị đơn, giữ mô tả khi không truyền, cập nhật ngân hàng, nội quy rỗng và refund_processing_days")
+    void updatesScalarPoliciesBankInfoHouseRulesAndRefundProcessingDays() throws Exception {
+        // 1. Cập nhật PAYMENT.deposit_percent có gửi valueType + description
+        mockMvc.perform(put("/api/v1/director/policies/payment/deposit_percent")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "valueType": "INT",
+                                  "policyValue": "40",
+                                  "description": "Tỷ lệ đặt cọc mới áp dụng mùa cao điểm (%)"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.meta").doesNotExist())
+                .andExpect(jsonPath("$.data.policyGroup", is("PAYMENT")))
+                .andExpect(jsonPath("$.data.policyKey", is("deposit_percent")))
+                .andExpect(jsonPath("$.data.valueType", is("INT")))
+                .andExpect(jsonPath("$.data.policyValue", is("40")))
+                .andExpect(jsonPath("$.data.description", is("Tỷ lệ đặt cọc mới áp dụng mùa cao điểm (%)")))
+                .andExpect(jsonPath("$.data.updatedAt", endsWith("Z")));
+
+        PolicySetting persistedDeposit = policySettingRepository
+                .findByPolicyGroupAndPolicyKey("PAYMENT", "deposit_percent").orElseThrow();
+        assertEquals("40", persistedDeposit.getPolicyValue());
+        assertEquals(director.getId(), persistedDeposit.getUpdatedBy());
+
+        // 2. Cập nhật lần 2 KHÔNG truyền valueType & description → vẫn giữ nguyên mô tả cũ và valueType INT
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "35" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valueType", is("INT")))
+                .andExpect(jsonPath("$.data.policyValue", is("35")))
+                .andExpect(jsonPath("$.data.description", is("Tỷ lệ đặt cọc mới áp dụng mùa cao điểm (%)")));
+
+        // 3. Cập nhật tài khoản ngân hàng (chuẩn hóa khoảng trắng tên chủ tài khoản)
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/bank_account_number")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "19036789012345" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("19036789012345")));
+
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/bank_account_holder")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "  CONG TY   HOMESTAY  VIET NAM  " }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("CONG TY HOMESTAY VIET NAM")));
+
+        // 4. Cập nhật STAY.house_rules với danh sách dòng mới, sau đó đặt rỗng "" để dùng 6 nội quy mặc định
+        mockMvc.perform(put("/api/v1/director/policies/STAY/house_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "Không hút thuốc\\nGiữ yên tĩnh sau 22:00" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("Không hút thuốc\nGiữ yên tĩnh sau 22:00")));
+
+        mockMvc.perform(put("/api/v1/director/policies/STAY/house_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "   " }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("")));
+
+        // 5. Cập nhật CANCELLATION.refund_processing_days → HomestayPolicyService phản ánh ngay lập tức
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_processing_days")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "5" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("5")));
+
+        assertEquals(5, homestayPolicyService.getHomestayPolicies(homestay.getId())
+                .cancellationPolicy().refundProcessingDays());
+    }
+
+    @Test
+    @DisplayName("API-DIR-POL-02: chuẩn hóa JSON CANCELLATION.refund_rules giảm dần và chặn thiếu mốc 0, trùng mốc hoặc không đơn điệu")
+    void validatesAndNormalizesCancellationRefundRules() throws Exception {
+        // 1. Gửi mảng lộn xộn thứ tự → lưu chuẩn hóa giảm dần (14 -> 5 -> 0)
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "valueType": "JSON",
+                                  "policyValue": "[{\\"days_before_checkin\\":0,\\"refund_percent\\":0},{\\"days_before_checkin\\":14,\\"refund_percent\\":100},{\\"days_before_checkin\\":5,\\"refund_percent\\":50}]"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue",
+                        is("[{\"days_before_checkin\":14,\"refund_percent\":100},{\"days_before_checkin\":5,\"refund_percent\":50},{\"days_before_checkin\":0,\"refund_percent\":0}]")));
+
+        // 2. Thiếu mốc days_before_checkin = 0 → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"days_before_checkin\\":7,\\"refund_percent\\":100},{\\"days_before_checkin\\":3,\\"refund_percent\\":50}]" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 3. Không đơn điệu (hủy trước 7 ngày hoàn 20% nhưng hủy trước 3 ngày hoàn 80%) → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"days_before_checkin\\":7,\\"refund_percent\\":20},{\\"days_before_checkin\\":3,\\"refund_percent\\":80},{\\"days_before_checkin\\":0,\\"refund_percent\\":0}]" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 4. Trùng mốc ngày → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"days_before_checkin\\":3,\\"refund_percent\\":50},{\\"days_before_checkin\\":3,\\"refund_percent\\":80},{\\"days_before_checkin\\":0,\\"refund_percent\\":0}]" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 5. JSON hỏng hoặc mảng rỗng → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "not-json" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+    }
+
+    @Test
+    @DisplayName("API-DIR-POL-02: chặn đổi valueType, sai miền giá trị và vi phạm ràng buộc chéo (min<=max, checkout<checkin)")
+    void enforcesImmutableValueTypeDomainBoundsAndCrossKeyConstraints() throws Exception {
+        // 1. Cố đổi valueType từ INT sang TEXT → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "valueType": "TEXT", "policyValue": "30" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 2. deposit_percent = 0 hoặc 101 → 400 INVALID_POLICY_VALUE (bảo vệ ck_bookings_money)
+        for (String badDeposit : new String[]{"0", "101", "abc"}) {
+            mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                            .header("Authorization", "Bearer " + directorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"policyValue\":\"" + badDeposit + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+        }
+
+        // 3. Ràng buộc chéo BOOKING.min_nights <= max_nights
+        mockMvc.perform(put("/api/v1/director/policies/BOOKING/max_nights")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "5" }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/director/policies/BOOKING/min_nights")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "6" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        mockMvc.perform(put("/api/v1/director/policies/BOOKING/min_nights")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "5" }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/director/policies/BOOKING/max_nights")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "4" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 4. Ràng buộc chéo STAY.check_out_deadline < check_in_time và định dạng HH:mm nghiêm ngặt
+        mockMvc.perform(put("/api/v1/director/policies/STAY/check_in_time")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "14:00" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("14:00")));
+
+        mockMvc.perform(put("/api/v1/director/policies/STAY/check_out_deadline")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "14:00" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        mockMvc.perform(put("/api/v1/director/policies/STAY/check_out_deadline")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "9:00" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        mockMvc.perform(put("/api/v1/director/policies/STAY/check_out_deadline")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "12:00" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("12:00")));
+
+        // 5. Số tài khoản ngân hàng sai định dạng & chủ tài khoản chứa số → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/bank_account_number")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "ABC12345" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/bank_account_holder")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "NGUYEN VAN 123" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 6. refund_processing_days ngoài miền 1..30 và description > 255 ký tự → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/CANCELLATION/refund_processing_days")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "0" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"policyValue\":\"30\",\"description\":\"" + "D".repeat(256) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+    }
+
+    @Test
+    @DisplayName("API-DIR-POL-02: trả 404 POLICY_NOT_FOUND cho khóa không tồn tại và kiểm soát RBAC (401/403)")
+    void enforcesNotFoundAndRbacOnUpdatePolicy() throws Exception {
+        String validBody = """
+                { "policyValue": "30" }
+                """;
+
+        // 1. Key không tồn tại → 404 POLICY_NOT_FOUND
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/non_existent_key")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("POLICY_NOT_FOUND")));
+
+        // 2. RBAC: chưa đăng nhập / LOCKED → 401; ADMIN / MANAGER / CUSTOMER → 403
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                        .header("Authorization", "Bearer " + lockedDirectorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isUnauthorized());
+
+        for (String forbiddenToken : new String[]{adminToken, managerToken, customerToken}) {
+            mockMvc.perform(put("/api/v1/director/policies/PAYMENT/deposit_percent")
+                            .header("Authorization", "Bearer " + forbiddenToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(validBody))
                     .andExpect(status().isForbidden());
         }
     }

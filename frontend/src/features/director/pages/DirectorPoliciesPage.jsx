@@ -11,6 +11,7 @@ import {
   Globe2,
   Info,
   Landmark,
+  Pencil,
   RefreshCw,
   RotateCcw,
   ScrollText,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { getDirectorPoliciesApi } from '../api';
+import { PolicyEditModal } from '../components/PolicyEditModal';
 import { getErrorMessage } from '../../../lib/errors';
 import { formatDateTime } from '../../../lib/format';
 
@@ -415,8 +417,8 @@ function TechnicalKeyBadge({ policy }) {
   );
 }
 
-/** Hàng Key–Value chuẩn Stripe / Linear Settings (trái: tên + mô tả, phải: giá trị nổi bật) */
-function PolicySettingRow({ policy, showTechnical }) {
+/** Hàng Key–Value chuẩn Stripe / Linear Settings (trái: tên + mô tả, phải: giá trị + nút chỉnh sửa) */
+function PolicySettingRow({ policy, showTechnical, onEdit }) {
   const compositeKey = `${policy.policyGroup}.${policy.policyKey}`;
   const keyMeta = POLICY_KEY_META[compositeKey];
   const displayLabel = keyMeta?.label || policy.policyKey;
@@ -437,7 +439,7 @@ function PolicySettingRow({ policy, showTechnical }) {
         {showTechnical && <TechnicalKeyBadge policy={policy} />}
       </div>
 
-      <div className="shrink-0 sm:text-right">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
         <span
           className={`inline-flex items-center rounded-xl px-3 py-1.5 text-sm font-bold tabular-nums ${
             keyMeta?.emphasis
@@ -447,13 +449,24 @@ function PolicySettingRow({ policy, showTechnical }) {
         >
           {formattedValue}
         </span>
+        {onEdit && (
+          <button
+            type="button"
+            onClick={() => onEdit({ mode: 'single', policy })}
+            aria-label={`Chỉnh sửa ${displayLabel}`}
+            className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border)] bg-white px-2.5 text-xs font-semibold text-[var(--color-body)] transition hover:border-[var(--color-ink)] hover:text-[var(--color-ink)] cursor-pointer"
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Sửa</span>
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
-/** Khối xem trước Tài khoản ngân hàng nhận cọc trong nhóm PAYMENT (có nút sao chép số TK) */
-function PaymentBankPreviewCard({ bankItems, showTechnical }) {
+/** Khối xem trước Tài khoản ngân hàng nhận cọc trong nhóm PAYMENT (có nút sao chép số TK và chỉnh sửa) */
+function PaymentBankPreviewCard({ bankItems, showTechnical, onEdit }) {
   const [copiedKey, setCopiedKey] = useState('');
 
   const byKey = {};
@@ -482,9 +495,21 @@ function PaymentBankPreviewCard({ bankItems, showTechnical }) {
           <Landmark className="h-4 w-4 text-emerald-700" aria-hidden="true" />
           <span>Tài khoản ngân hàng nhận chuyển khoản đặt cọc</span>
         </div>
-        <span className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-          Hiển thị cho khách khi chuyển khoản thủ công
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-emerald-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+            Hiển thị cho khách khi chuyển khoản thủ công
+          </span>
+          {onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-50 cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chỉnh sửa</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <dl className="mt-3.5 grid gap-3.5 sm:grid-cols-3">
@@ -547,7 +572,7 @@ function PaymentBankPreviewCard({ bankItems, showTechnical }) {
 }
 
 /** Thanh trực quan chu kỳ Trả phòng → Dọn phòng → Nhận phòng (chuẩn Booking.com / Mews PMS) */
-function StayScheduleVisual({ checkInPolicy, checkOutPolicy, showTechnical }) {
+function StayScheduleVisual({ checkInPolicy, checkOutPolicy, showTechnical, onEdit }) {
   const checkInTime = checkInPolicy?.policyValue || '11:00';
   const checkOutDeadline = checkOutPolicy?.policyValue || '08:00';
   const checkInMinutes = parseTimeToMinutes(checkInTime);
@@ -558,7 +583,28 @@ function StayScheduleVisual({ checkInPolicy, checkOutPolicy, showTechnical }) {
   const hasTurnaroundConflict = turnaroundMinutes != null && turnaroundMinutes <= 0;
 
   return (
-    <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/50 p-4 sm:p-5 space-y-4">
+    <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/50 p-4 sm:p-5 space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-[var(--color-ink)]">
+            Khung giờ nhận / trả phòng &amp; khoảng dọn phòng
+          </h3>
+          <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+            Hạn trả phòng phải sớm hơn giờ nhận phòng để đảm bảo thời gian dọn dẹp giao ca.
+          </p>
+        </div>
+        {onEdit && (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-white px-3 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Chỉnh sửa giờ</span>
+          </button>
+        )}
+      </div>
+
       <div className="grid gap-3 md:grid-cols-3 md:items-stretch">
         {/* Mốc trả phòng */}
         <div className="rounded-xl border border-[var(--color-border)] bg-white p-3.5">
@@ -617,7 +663,7 @@ function StayScheduleVisual({ checkInPolicy, checkOutPolicy, showTechnical }) {
 }
 
 /** Khối Nội quy lưu trú đánh số gọn gàng */
-function HouseRulesBlock({ policy, showTechnical }) {
+function HouseRulesBlock({ policy, showTechnical, onEdit }) {
   const { isDefault, items } = parseHouseRulesForDisplay(policy.policyValue);
   return (
     <div className="pt-4 border-t border-[var(--color-border)] space-y-3">
@@ -628,15 +674,27 @@ function HouseRulesBlock({ policy, showTechnical }) {
             Hiển thị công khai trên trang chi tiết homestay và xác nhận đơn đặt phòng của khách.
           </p>
         </div>
-        <span
-          className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-            isDefault
-              ? 'border-gray-200 bg-gray-50 text-gray-700'
-              : 'border-violet-200 bg-violet-50 text-violet-800'
-          }`}
-        >
-          {isDefault ? 'Đang dùng 6 nội quy mặc định' : `${items.length} quy định tùy chỉnh`}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              isDefault
+                ? 'border-gray-200 bg-gray-50 text-gray-700'
+                : 'border-violet-200 bg-violet-50 text-violet-800'
+            }`}
+          >
+            {isDefault ? 'Đang dùng 6 nội quy mặc định' : `${items.length} quy định tùy chỉnh`}
+          </span>
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit({ mode: 'house_rules', policy })}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chỉnh sửa</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <ol className="grid gap-2 sm:grid-cols-2">
@@ -662,7 +720,7 @@ function HouseRulesBlock({ policy, showTechnical }) {
  * Trực quan hóa Chính sách hủy & hoàn tiền cọc theo chuẩn Airbnb / Booking.com Extranet / Cloudbeds:
  * Thanh Timeline phân vùng màu (Xanh -> Hổ phách -> Đỏ) + Bảng chi tiết bậc hoàn tiền.
  */
-function CancellationRefundTimeline({ policy, showTechnical }) {
+function CancellationRefundTimeline({ policy, showTechnical, onEdit }) {
   const [showRawJson, setShowRawJson] = useState(false);
   const { valid, rules } = parseRefundRulesForDisplay(policy.policyValue);
 
@@ -711,16 +769,28 @@ function CancellationRefundTimeline({ policy, showTechnical }) {
           </p>
         </div>
 
-        {showTechnical && (
-          <button
-            type="button"
-            onClick={() => setShowRawJson((prev) => !prev)}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 px-2.5 text-[11px] font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] cursor-pointer"
-          >
-            <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{showRawJson ? 'Ẩn JSON' : 'Xem JSON'}</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {showTechnical && (
+            <button
+              type="button"
+              onClick={() => setShowRawJson((prev) => !prev)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 px-2.5 text-[11px] font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] cursor-pointer"
+            >
+              <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{showRawJson ? 'Ẩn JSON' : 'Xem JSON'}</span>
+            </button>
+          )}
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit({ mode: 'refund_rules', policy })}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50/70 px-3 text-xs font-semibold text-amber-950 transition hover:bg-amber-100/80 cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chỉnh sửa bậc hoàn</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {valid ? (
@@ -814,12 +884,12 @@ function CancellationRefundTimeline({ policy, showTechnical }) {
 }
 
 /**
- * Trang Xem chính sách toàn công ty dành cho Giám đốc (/director/policies).
- * Kết nối API-DIR-POL-01 (GET /api/v1/director/policies).
+ * Trang Xem & Chỉnh sửa chính sách toàn công ty dành cho Giám đốc (/director/policies).
+ * Kết nối API-DIR-POL-01 (GET /api/v1/director/policies) và API-DIR-POL-02 (PUT /api/v1/director/policies/{group}/{key}).
  * Thiết kế theo chuẩn PMS ngành lưu trú (Booking.com Extranet / Cloudbeds / Mews) & Stripe Settings:
  * - 4 thẻ tóm tắt giá trị vận hành sống đầu trang
  * - Thanh lọc nhóm + tìm kiếm tức thì + bật/tắt thông số kỹ thuật (progressive disclosure)
- * - Danh sách hàng Key–Value sạch sẽ kết hợp trực quan hóa Timeline hoàn tiền, Chu kỳ nhận–trả phòng & Thẻ ngân hàng.
+ * - Danh sách hàng Key–Value sạch sẽ kết hợp trực quan hóa Timeline hoàn tiền, Chu kỳ nhận–trả phòng & Thẻ ngân hàng + hộp thoại chỉnh sửa trực quan.
  */
 export function DirectorPoliciesPage() {
   const [allPolicies, setAllPolicies] = useState([]);
@@ -832,6 +902,15 @@ export function DirectorPoliciesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showTechnical, setShowTechnical] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [editTarget, setEditTarget] = useState(null);
+  const [saveFeedback, setSaveFeedback] = useState('');
+
+  // Tự ẩn banner thông báo lưu thành công sau 5.5 giây
+  useEffect(() => {
+    if (!saveFeedback) return undefined;
+    const timer = window.setTimeout(() => setSaveFeedback(''), 5500);
+    return () => window.clearTimeout(timer);
+  }, [saveFeedback]);
 
   // 1. Nạp toàn bộ chính sách phục vụ 4 thẻ tóm tắt điều hành đầu trang
   useEffect(() => {
@@ -892,6 +971,22 @@ export function DirectorPoliciesPage() {
   const highlights = buildExecutiveHighlights(allPolicies);
   const filteredPolicies = policies.filter((item) => matchesSearchQuery(item, searchQuery));
   const groupedPolicies = groupPoliciesForView(filteredPolicies);
+
+  // Map tra cứu đầy đủ theo "GROUP.key" để khi đang lọc từ khóa vẫn truyền đủ cặp chính sách cho modal
+  const allPolicyByKey = {};
+  for (const item of allPolicies) {
+    allPolicyByKey[`${item.policyGroup}.${item.policyKey}`] = item;
+  }
+
+  const handlePolicySaved = (message) => {
+    setEditTarget(null);
+    setSaveFeedback(message || 'Đã cập nhật chính sách toàn công ty.');
+    setReloadKey((v) => v + 1);
+  };
+
+  const editModalKey = editTarget
+    ? `${editTarget.mode}-${editTarget.policy?.policyGroup || ''}-${editTarget.policy?.policyKey || ''}`
+    : 'closed';
 
   return (
     <div className="mx-auto max-w-[1360px] space-y-5 pb-10">
@@ -1054,6 +1149,28 @@ export function DirectorPoliciesPage() {
         </div>
       </section>
 
+      {/* ── Banner lưu chính sách thành công ── */}
+      {saveFeedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            <span>{saveFeedback}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSaveFeedback('')}
+            aria-label="Đóng thông báo"
+            className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* ── Banner lỗi API ── */}
       {error && (
         <div
@@ -1190,6 +1307,7 @@ export function DirectorPoliciesPage() {
                             key={policy.id || policy.policyKey}
                             policy={policy}
                             showTechnical={showTechnical}
+                            onEdit={setEditTarget}
                           />
                         ))}
                       {items.some((policy) => policy.policyKey !== 'refund_rules') && (
@@ -1201,6 +1319,7 @@ export function DirectorPoliciesPage() {
                                 key={policy.id || policy.policyKey}
                                 policy={policy}
                                 showTechnical={showTechnical}
+                                onEdit={setEditTarget}
                               />
                             ))}
                         </div>
@@ -1210,9 +1329,17 @@ export function DirectorPoliciesPage() {
                     <div className="space-y-4">
                       {(checkInPolicy || checkOutPolicy) && (
                         <StayScheduleVisual
-                          checkInPolicy={checkInPolicy}
-                          checkOutPolicy={checkOutPolicy}
+                          checkInPolicy={checkInPolicy || allPolicyByKey['STAY.check_in_time']}
+                          checkOutPolicy={checkOutPolicy || allPolicyByKey['STAY.check_out_deadline']}
                           showTechnical={showTechnical}
+                          onEdit={() =>
+                            setEditTarget({
+                              mode: 'stay_schedule',
+                              checkInPolicy: checkInPolicy || allPolicyByKey['STAY.check_in_time'],
+                              checkOutPolicy:
+                                checkOutPolicy || allPolicyByKey['STAY.check_out_deadline'],
+                            })
+                          }
                         />
                       )}
 
@@ -1223,13 +1350,18 @@ export function DirectorPoliciesPage() {
                               key={policy.id || policy.policyKey}
                               policy={policy}
                               showTechnical={showTechnical}
+                              onEdit={setEditTarget}
                             />
                           ))}
                         </div>
                       )}
 
                       {houseRulesPolicy && (
-                        <HouseRulesBlock policy={houseRulesPolicy} showTechnical={showTechnical} />
+                        <HouseRulesBlock
+                          policy={houseRulesPolicy}
+                          showTechnical={showTechnical}
+                          onEdit={setEditTarget}
+                        />
                       )}
                     </div>
                   ) : group === 'PAYMENT' ? (
@@ -1241,6 +1373,7 @@ export function DirectorPoliciesPage() {
                               key={policy.id || policy.policyKey}
                               policy={policy}
                               showTechnical={showTechnical}
+                              onEdit={setEditTarget}
                             />
                           ))}
                         </div>
@@ -1249,6 +1382,20 @@ export function DirectorPoliciesPage() {
                         <PaymentBankPreviewCard
                           bankItems={paymentBankItems}
                           showTechnical={showTechnical}
+                          onEdit={() =>
+                            setEditTarget({
+                              mode: 'bank_account',
+                              bankNamePolicy:
+                                paymentBankItems.find((i) => i.policyKey === 'bank_name') ||
+                                allPolicyByKey['PAYMENT.bank_name'],
+                              bankAccountNumberPolicy:
+                                paymentBankItems.find((i) => i.policyKey === 'bank_account_number') ||
+                                allPolicyByKey['PAYMENT.bank_account_number'],
+                              bankAccountHolderPolicy:
+                                paymentBankItems.find((i) => i.policyKey === 'bank_account_holder') ||
+                                allPolicyByKey['PAYMENT.bank_account_holder'],
+                            })
+                          }
                         />
                       )}
                     </div>
@@ -1259,6 +1406,7 @@ export function DirectorPoliciesPage() {
                           key={policy.id || policy.policyKey}
                           policy={policy}
                           showTechnical={showTechnical}
+                          onEdit={setEditTarget}
                         />
                       ))}
                     </div>
@@ -1268,6 +1416,17 @@ export function DirectorPoliciesPage() {
             );
           })}
         </div>
+      )}
+
+      {/* ── Hộp thoại chỉnh sửa chính sách (API-DIR-POL-02) ── */}
+      {editTarget && (
+        <PolicyEditModal
+          key={editModalKey}
+          target={editTarget}
+          allPolicies={allPolicies}
+          onClose={() => setEditTarget(null)}
+          onSaved={handlePolicySaved}
+        />
       )}
     </div>
   );

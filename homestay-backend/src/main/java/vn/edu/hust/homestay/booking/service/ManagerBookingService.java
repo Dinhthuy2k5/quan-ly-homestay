@@ -1276,11 +1276,15 @@ public class ManagerBookingService {
         int maxAdvanceDays = requiredPolicyInt("BOOKING", "max_advance_days");
         int depositPercent = requiredPolicyInt("PAYMENT", "deposit_percent");
         int holdHours = requiredPolicyInt("PAYMENT", "hold_hours");
+        // Chụp snapshot quy tắc hoàn cọc tại thời điểm tạo đơn đặt hộ để đổi chính sách sau này không hồi tố đơn cũ
+        String refundRules = policySettingRepository.findByPolicyGroupAndPolicyKey("CANCELLATION", "refund_rules")
+                .map(PolicySetting::getPolicyValue)
+                .orElse(null);
 
         if (nights < minNights || nights > maxNights || advanceDays > maxAdvanceDays) {
             throw BusinessException.badRequest("BOOKING_POLICY_VIOLATION", "Thời gian lưu trú không đáp ứng chính sách đặt phòng");
         }
-        return new BookingPolicy(minNights, maxNights, maxAdvanceDays, depositPercent, holdHours);
+        return new BookingPolicy(minNights, maxNights, maxAdvanceDays, depositPercent, holdHours, refundRules);
     }
 
     private int requiredPolicyInt(String policyGroup, String policyKey) {
@@ -1362,12 +1366,20 @@ public class ManagerBookingService {
 
     private String serializePolicySnapshot(BookingPolicy policy) {
         try {
-            return objectMapper.writeValueAsString(Map.of(
-                    "minNights", policy.minNights(),
-                    "maxNights", policy.maxNights(),
-                    "maxAdvanceDays", policy.maxAdvanceDays(),
-                    "depositPercent", policy.depositPercent(),
-                    "holdHours", policy.holdHours()));
+            var snapshot = objectMapper.createObjectNode();
+            snapshot.put("minNights", policy.minNights());
+            snapshot.put("maxNights", policy.maxNights());
+            snapshot.put("maxAdvanceDays", policy.maxAdvanceDays());
+            snapshot.put("depositPercent", policy.depositPercent());
+            snapshot.put("holdHours", policy.holdHours());
+            if (policy.refundRules() != null) {
+                try {
+                    snapshot.set("refundRules", objectMapper.readTree(policy.refundRules()));
+                } catch (JsonProcessingException invalidJson) {
+                    snapshot.put("refundRules", policy.refundRules());
+                }
+            }
+            return objectMapper.writeValueAsString(snapshot);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Unable to serialize booking policy snapshot", exception);
         }
@@ -1710,5 +1722,5 @@ public class ManagerBookingService {
     }
 
     private record BookingPolicy(int minNights, int maxNights, int maxAdvanceDays,
-                                 int depositPercent, int holdHours) {}
+                                 int depositPercent, int holdHours, String refundRules) {}
 }
