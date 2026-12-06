@@ -24,6 +24,7 @@ public record HomestayPolicyResponse(
             int maxNights,
             int maxAdvanceDays,
             int adjustMinDaysBefore,
+            int maxPendingDepositBookings,
             String description
     ) {}
 

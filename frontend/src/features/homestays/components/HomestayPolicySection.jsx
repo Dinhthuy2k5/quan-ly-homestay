@@ -217,10 +217,17 @@ export function HomestayPolicySection({
                 </span>
               </div>
 
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                 <span className="text-[var(--color-muted)]">Hạn điều chỉnh đơn đặt</span>
                 <span className="font-semibold text-[var(--color-ink)]">
                   Trước tối thiểu {bookingPolicy?.adjustMinDaysBefore ?? 3} ngày
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-[var(--color-muted)]">Đơn chờ cọc tối đa</span>
+                <span className="font-semibold text-[var(--color-ink)]">
+                  Tối đa {bookingPolicy?.maxPendingDepositBookings ?? 3} đơn / tài khoản
                 </span>
               </div>
             </div>

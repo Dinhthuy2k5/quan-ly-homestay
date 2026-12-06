@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.booking.dto.CreateBookingRequest;
 import vn.edu.hust.homestay.booking.dto.CreateBookingResponse;
@@ -92,7 +93,9 @@ public class CustomerBookingService {
     private static final Pattern BANK_ACCOUNT_HOLDER_PATTERN = Pattern.compile("^[\\p{L}\\s]{2,50}$");
     private static final List<String> BANK_POLICY_KEYS = List.of(
             "bank_name", "bank_account_number", "bank_account_holder");
+    private static final int DEFAULT_MAX_PENDING_DEPOSIT_BOOKINGS = 3;
 
+    private final UserRepository userRepository;
     private final BookingRepository bookingRepository;
     private final BookingRoomRepository bookingRoomRepository;
     private final BookingRoomNightRepository bookingRoomNightRepository;
@@ -109,6 +112,7 @@ public class CustomerBookingService {
     private final Path privateUploadRoot;
 
     public CustomerBookingService(
+            UserRepository userRepository,
             BookingRepository bookingRepository,
             BookingRoomRepository bookingRoomRepository,
             BookingRoomNightRepository bookingRoomNightRepository,
@@ -123,6 +127,7 @@ public class CustomerBookingService {
             HomestayPolicyService homestayPolicyService,
             @Value("${app.storage.private-upload-dir:storage/private}") String privateUploadDir
     ) {
+        this.userRepository = userRepository;
         this.bookingRepository = bookingRepository;
         this.bookingRoomRepository = bookingRoomRepository;
         this.bookingRoomNightRepository = bookingRoomNightRepository;
@@ -374,6 +379,21 @@ public class CustomerBookingService {
         }
         if (request.getRoomIds().size() != new HashSet<>(request.getRoomIds()).size()) {
             throw BusinessException.badRequest("DUPLICATE_ROOM_ID", "Danh sách phòng không được chứa phòng trùng lặp");
+        }
+
+        // Khóa dòng tài khoản khách hàng trước khi khóa phòng (thứ tự users -> rooms) để chống race condition
+        // khi khách gửi nhiều request đặt phòng đồng thời nhằm lách giới hạn đơn chờ đặt cọc.
+        userRepository.findByIdForUpdate(principal.getId());
+        int maxPendingDepositBookings = getMaxPendingDepositBookings();
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
+        long activePendingCount = bookingRepository.countByCustomerIdAndStatusAndHoldExpiresAtAfter(
+                principal.getId(), BookingStatus.PENDING_DEPOSIT, nowUtc);
+        if (activePendingCount >= maxPendingDepositBookings) {
+            throw BusinessException.conflict(
+                    "MAX_PENDING_BOOKINGS_EXCEEDED",
+                    "Bạn đang có " + activePendingCount + "/" + maxPendingDepositBookings
+                            + " đơn đặt phòng chưa thanh toán đặt cọc. Vui lòng hoàn tất đặt cọc hoặc hủy bớt đơn cũ trước khi tạo đơn mới."
+            );
         }
 
         Homestay homestay = homestayRepository.findByIdAndStatus(
@@ -1185,6 +1205,20 @@ public class CustomerBookingService {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Unable to serialize booking policy snapshot", exception);
         }
+    }
+
+    private int getMaxPendingDepositBookings() {
+        return policySettingRepository.findByPolicyGroupAndPolicyKey("BOOKING", "max_pending_deposit_bookings")
+                .map(PolicySetting::getPolicyValue)
+                .map(v -> {
+                    try {
+                        int parsed = Integer.parseInt(v.trim());
+                        return parsed >= 1 ? parsed : DEFAULT_MAX_PENDING_DEPOSIT_BOOKINGS;
+                    } catch (NumberFormatException e) {
+                        return DEFAULT_MAX_PENDING_DEPOSIT_BOOKINGS;
+                    }
+                })
+                .orElse(DEFAULT_MAX_PENDING_DEPOSIT_BOOKINGS);
     }
 
     private CreateBookingResponse toResponse(Booking booking, List<PolicySetting> bankSettings) {

@@ -21,6 +21,13 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     /** Đếm booking theo homestay và tập trạng thái (dùng kiểm tra trước khi ngừng cơ sở). */
     long countByHomestayIdAndStatusIn(Long homestayId, Collection<BookingStatus> statuses);
 
+    /** Đếm số đơn đang giữ chỗ còn hiệu lực của một khách hàng (chặn spam giữ phòng chưa cọc). */
+    long countByCustomerIdAndStatusAndHoldExpiresAtAfter(
+            Long customerId,
+            BookingStatus status,
+            LocalDateTime nowUtc
+    );
+
     /** Khóa một lô giới hạn để luồng hết hạn không xung đột với các thay đổi trạng thái booking khác. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<Booking> findTop100ByStatusAndHoldExpiresAtLessThanEqualOrderByIdAsc(

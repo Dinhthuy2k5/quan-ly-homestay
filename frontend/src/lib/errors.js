@@ -27,6 +27,7 @@ export const ERROR_MESSAGES = {
   ROOM_STILL_OCCUPIED: 'Phòng hiện vẫn đang có khách lưu trú chưa trả phòng. Vui lòng hoàn tất check-out đơn cũ trước.',
   ROOM_NOT_ACTIVE: 'Phòng hiện không ở trạng thái hoạt động để gia hạn lưu trú.',
   MAX_NIGHTS_EXCEEDED: 'Tổng số đêm lưu trú vượt quá giới hạn tối đa theo chính sách.',
+  MAX_PENDING_BOOKINGS_EXCEEDED: 'Bạn đã đạt giới hạn số đơn đặt phòng chưa thanh toán đặt cọc. Vui lòng hoàn tất đặt cọc hoặc hủy bớt đơn cũ trước khi tạo đơn mới.',
   INVALID_LATE_CHECKOUT_FEE: 'Số tiền phụ thu trả phòng muộn không hợp lệ.',
   LATE_CHECKOUT_REASON_REQUIRED: 'Vui lòng nhập lý do khi miễn hoặc điều chỉnh mức phụ thu trả phòng muộn.',
   ROOM_LOCKED: 'Phòng đang tạm khóa.',
@@ -111,6 +112,7 @@ export function getErrorMessage(err) {
       serverError?.code === 'INVALID_LATE_CHECKOUT_FEE' ||
       serverError?.code === 'LATE_CHECKOUT_REASON_REQUIRED' ||
       serverError?.code === 'MAX_NIGHTS_EXCEEDED' ||
+      serverError?.code === 'MAX_PENDING_BOOKINGS_EXCEEDED' ||
       serverError?.code === 'ROOM_NOT_ACTIVE') &&
     serverError?.message
   ) {

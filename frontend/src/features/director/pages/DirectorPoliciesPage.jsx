@@ -94,6 +94,12 @@ const POLICY_KEY_META = {
     helper: 'Đơn đã xác nhận chỉ được phép đổi ngày/phòng khi còn đủ số ngày tối thiểu trước check-in.',
     formatValue: (val) => `Trước tối thiểu ${val} ngày`,
   },
+  'BOOKING.max_pending_deposit_bookings': {
+    label: 'Số đơn chờ đặt cọc tối đa mỗi khách',
+    helper: 'Chặn khách tự đặt quá N đơn đang chờ đặt cọc (PENDING_DEPOSIT) cùng lúc để tránh chiếm phòng ảo; không áp dụng khi Quản lý đặt hộ.',
+    formatValue: (val) => `Tối đa ${val} đơn`,
+    emphasis: true,
+  },
   'PAYMENT.deposit_percent': {
     label: 'Tỷ lệ đặt cọc bắt buộc',
     helper: 'Tính trên tổng tiền phòng của đơn; số tiền cọc được chốt cố định lúc tạo booking.',

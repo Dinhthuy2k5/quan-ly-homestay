@@ -30,6 +30,8 @@ import vn.edu.hust.homestay.payment.entity.Payment;
 import vn.edu.hust.homestay.payment.repository.PaymentRepository;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
+import vn.edu.hust.homestay.policy.entity.PolicySetting;
+import vn.edu.hust.homestay.policy.repository.PolicySettingRepository;
 import vn.edu.hust.homestay.pricing.entity.PriceRule;
 import vn.edu.hust.homestay.pricing.repository.PriceRuleRepository;
 import vn.edu.hust.homestay.room.entity.Room;
@@ -70,6 +72,7 @@ class CustomerBookingTests {
     @Autowired private BookingRepository bookingRepository;
     @Autowired private BookingRoomNightRepository bookingRoomNightRepository;
     @Autowired private PaymentRepository paymentRepository;
+    @Autowired private PolicySettingRepository policySettingRepository;
     @Autowired private vn.edu.hust.homestay.booking.repository.BookingRoomRepository bookingRoomRepository;
     @Autowired private jakarta.persistence.EntityManager entityManager;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -1660,6 +1663,89 @@ class CustomerBookingTests {
         bookingRepository.saveAndFlush(booking);
         createPayment(booking, Payment.PaymentStatus.CONFIRMED, manager.getId());
         return booking;
+    }
+
+    @Test
+    @DisplayName("Chặn khách tự đặt quá BOOKING.max_pending_deposit_bookings (mặc định 3) đơn PENDING_DEPOSIT còn hạn; không đếm PENDING_APPROVAL hoặc đơn đã hết hạn hold")
+    void createBooking_BlocksWhenExceedingMaxPendingDepositBookings_AndAllowsAfterDepositOrExpiry() throws Exception {
+        LocalDate baseDate = LocalDate.now().plusDays(120);
+
+        // 1. Tạo liên tiếp 3 đơn PENDING_DEPOSIT còn hạn -> đều thành công (201 Created)
+        Booking b1 = createPendingBooking(baseDate);
+        Booking b2 = createPendingBooking(baseDate.plusDays(2));
+        Booking b3 = createPendingBooking(baseDate.plusDays(4));
+
+        // 2. Đơn thứ 4 phải bị chặn với 409 MAX_PENDING_BOOKINGS_EXCEEDED
+        Room room4 = createRoomForCancellationTest();
+        CreateBookingRequest req4 = new CreateBookingRequest();
+        req4.setHomestayId(room4.getHomestayId());
+        req4.setRoomIds(List.of(room4.getId()));
+        req4.setCheckInDate(baseDate.plusDays(6));
+        req4.setCheckOutDate(baseDate.plusDays(7));
+        req4.setGuestCount(1);
+
+        mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req4)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.success", is(false)))
+                .andExpect(jsonPath("$.error.code", is("MAX_PENDING_BOOKINGS_EXCEEDED")));
+
+        // 3. Chuyển đơn b1 sang PENDING_APPROVAL (khách đã gửi chứng từ cọc) -> không còn tính vào hạn mức -> tạo đơn thứ 4 thành công
+        b1.setStatus(BookingStatus.PENDING_APPROVAL);
+        bookingRepository.saveAndFlush(b1);
+
+        mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req4)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success", is(true)));
+
+        // 4. Lúc này khách lại có 3 đơn PENDING_DEPOSIT (b2, b3, b4). Giả lập b2 vừa hết hạn hold_expires_at -> không chặn oan khách
+        b2.setHoldExpiresAt(LocalDateTime.ofInstant(Instant.now().minusSeconds(60), ZoneOffset.UTC));
+        bookingRepository.saveAndFlush(b2);
+
+        Room room5 = createRoomForCancellationTest();
+        CreateBookingRequest req5 = new CreateBookingRequest();
+        req5.setHomestayId(room5.getHomestayId());
+        req5.setRoomIds(List.of(room5.getId()));
+        req5.setCheckInDate(baseDate.plusDays(8));
+        req5.setCheckOutDate(baseDate.plusDays(9));
+        req5.setGuestCount(1);
+
+        mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req5)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success", is(true)));
+
+        // 5. Khi Giám đốc hạ chính sách BOOKING.max_pending_deposit_bookings xuống 2 -> đơn mới tiếp theo bị chặn ngay
+        PolicySetting capPolicy = policySettingRepository
+                .findByPolicyGroupAndPolicyKey("BOOKING", "max_pending_deposit_bookings")
+                .orElseThrow();
+        capPolicy.setPolicyValue("2");
+        policySettingRepository.saveAndFlush(capPolicy);
+
+        Room room6 = createRoomForCancellationTest();
+        CreateBookingRequest req6 = new CreateBookingRequest();
+        req6.setHomestayId(room6.getHomestayId());
+        req6.setRoomIds(List.of(room6.getId()));
+        req6.setCheckInDate(baseDate.plusDays(10));
+        req6.setCheckOutDate(baseDate.plusDays(11));
+        req6.setGuestCount(1);
+
+        mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req6)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("MAX_PENDING_BOOKINGS_EXCEEDED")));
+
+        // Giữ nguyên b3 để tránh unused warning
+        org.junit.jupiter.api.Assertions.assertEquals(BookingStatus.PENDING_DEPOSIT, b3.getStatus());
     }
 
     private Booking createPendingBooking(LocalDate checkInDate) throws Exception {

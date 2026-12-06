@@ -30,6 +30,7 @@ export default function MultiRoomBookingPage() {
   const [services, setServices] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [submitErrorCode, setSubmitErrorCode] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -64,6 +65,7 @@ export default function MultiRoomBookingPage() {
   const handleBooking = async (event) => {
     event.preventDefault();
     setSubmitError('');
+    setSubmitErrorCode('');
     if (!isAuthenticated) {
       navigate(`/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       return;
@@ -85,6 +87,7 @@ export default function MultiRoomBookingPage() {
       const booking = await createCustomerBooking({ homestayId, roomIds, checkInDate, checkOutDate, guestCount, note, services });
       navigate(`/customer/bookings/${booking.id}`);
     } catch (error) {
+      setSubmitErrorCode(error?.response?.data?.error?.code || '');
       setSubmitError(getErrorMessage(error) || 'Không thể tạo đơn đặt phòng. Vui lòng thử lại.');
       setSubmitting(false);
     }
@@ -141,7 +144,23 @@ export default function MultiRoomBookingPage() {
             <div className="mt-4 flex items-center justify-between gap-3 text-sm text-[var(--color-body)]"><span>Tiền phòng · {rooms.length} phòng · {nights} đêm</span><strong className="text-[var(--color-ink)]">{formatVnd(totalRoomPrice)}</strong></div>
             <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]">Dịch vụ chỉ được tính phí khi homestay xác nhận đã sử dụng.</p>
             <div className="mt-4 border-t border-[var(--color-border)] pt-4"><div className="flex items-center justify-between gap-3"><span className="font-semibold text-[var(--color-ink)]">Tiền đặt cọc (30%)</span><strong className="text-lg text-[var(--color-ink)]">{formatVnd(depositAmount)}</strong></div><p className="mt-1 text-xs text-[var(--color-muted)]">Chuyển khoản sau khi gửi yêu cầu đặt phòng.</p></div>
-            {submitError && <div role="alert" className="mt-4 flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] p-3 text-sm text-[var(--color-danger)]"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{submitError}</div>}
+            {submitError && (
+              <div role="alert" className="mt-4 flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] p-3 text-sm text-[var(--color-danger)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1.5">
+                  <p>{submitError}</p>
+                  {submitErrorCode === 'MAX_PENDING_BOOKINGS_EXCEEDED' && (
+                    <Link
+                      to="/customer/bookings?status=PENDING_DEPOSIT"
+                      className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 hover:opacity-80"
+                    >
+                      <span>Xem các đơn chờ đặt cọc</span>
+                      <span aria-hidden="true">→</span>
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
             <button type="submit" disabled={submitting || guestCount > totalCapacity} className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--color-primary)] px-5 font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55">{submitting ? <><LoaderCircle className="h-4 w-4 animate-spin" />Đang gửi yêu cầu…</> : <><CheckCircle2 className="h-4 w-4" />{isAuthenticated ? `Đặt ${rooms.length} phòng` : 'Đăng nhập để đặt phòng'}</>}</button>
           </section>
         </aside>

@@ -105,6 +105,7 @@ export function RoomAvailabilityCalendar({ room }) {
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState('');
+  const [bookingErrorCode, setBookingErrorCode] = useState('');
   const [bookingNote, setBookingNote] = useState('');
   const [bookingServices, setBookingServices] = useState([]);
   const [dateError, setDateError] = useState('');
@@ -124,7 +125,7 @@ export function RoomAvailabilityCalendar({ room }) {
   const nights = nightsBetween(checkIn, checkOut);
 
   const onSelectDate = (selectedDate) => {
-    setDateError(''); setQuote(null); setQuoteError(''); setBookingError('');
+    setDateError(''); setQuote(null); setQuoteError(''); setBookingError(''); setBookingErrorCode('');
     if (!checkIn || checkOut || selectedDate <= checkIn) {
       setCheckIn(selectedDate); setCheckOut('');
       return;
@@ -180,6 +181,7 @@ export function RoomAvailabilityCalendar({ room }) {
     if (user?.role !== 'CUSTOMER') return;
     setBookingLoading(true);
     setBookingError('');
+    setBookingErrorCode('');
     try {
       const result = await createCustomerBooking({
         homestayId: room.homestay?.id,
@@ -192,13 +194,14 @@ export function RoomAvailabilityCalendar({ room }) {
       });
       navigate(`/customer/bookings/${result.id}`);
     } catch (error) {
+      setBookingErrorCode(error?.response?.data?.error?.code || '');
       setBookingError(getErrorMessage(error));
     } finally {
       setBookingLoading(false);
     }
   };
 
-  const clearDates = () => { setCheckIn(''); setCheckOut(''); setQuote(null); setQuoteError(''); setDateError(''); setBookingError(''); };
+  const clearDates = () => { setCheckIn(''); setCheckOut(''); setQuote(null); setQuoteError(''); setDateError(''); setBookingError(''); setBookingErrorCode(''); };
   const months = [firstMonth, addMonths(firstMonth, 1)];
 
   return (
@@ -256,7 +259,20 @@ export function RoomAvailabilityCalendar({ room }) {
               </>}
               {quote && !isAuthenticated && <button type="button" onClick={createBooking} className="flex min-h-12 w-full items-center justify-center rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-4 font-semibold text-white hover:bg-[var(--color-primary-hover)]">Đăng nhập để đặt phòng</button>}
               {quote && isAuthenticated && user?.role !== 'CUSTOMER' && <p className="rounded-lg bg-[var(--color-surface-soft)] p-3 text-sm text-[var(--color-muted)]">Chỉ tài khoản khách hàng mới có thể đặt phòng trực tuyến.</p>}
-              {bookingError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{bookingError}</p>}
+              {bookingError && (
+                <div role="alert" className="space-y-1.5 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
+                  <p>{bookingError}</p>
+                  {bookingErrorCode === 'MAX_PENDING_BOOKINGS_EXCEEDED' && (
+                    <Link
+                      to="/customer/bookings?status=PENDING_DEPOSIT"
+                      className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 hover:text-rose-900"
+                    >
+                      <span>Xem các đơn chờ đặt cọc</span>
+                      <span aria-hidden="true">→</span>
+                    </Link>
+                  )}
+                </div>
+              )}
               {(room.homestay?.id || room.homestayId) && <div className="rounded-xl border border-[var(--color-border)] bg-white p-4 text-sm text-[var(--color-muted)]">
                 <p className="font-semibold text-[var(--color-ink)]">Cần đặt nhiều phòng cho đoàn hoặc gia đình?</p>
                 <p className="mt-1.5">Chọn và kết hợp nhiều phòng trong cùng một đơn đặt.</p>

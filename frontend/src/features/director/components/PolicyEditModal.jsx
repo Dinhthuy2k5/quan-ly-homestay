@@ -46,6 +46,13 @@ const SINGLE_FIELD_SPECS = {
     max: 365,
     hint: 'Từ 0 đến 365 ngày (0 nghĩa là cho điều chỉnh sát ngày nhận phòng).',
   },
+  'BOOKING.max_pending_deposit_bookings': {
+    label: 'Số đơn chờ đặt cọc tối đa mỗi khách',
+    unit: 'đơn chờ đặt cọc',
+    min: 1,
+    max: 20,
+    hint: 'Từ 1 đến 20 đơn (chỉ đếm các đơn PENDING_DEPOSIT còn hạn giữ chỗ của khách tự đặt).',
+  },
   'PAYMENT.deposit_percent': {
     label: 'Tỷ lệ đặt cọc bắt buộc',
     unit: '% tổng tiền phòng',

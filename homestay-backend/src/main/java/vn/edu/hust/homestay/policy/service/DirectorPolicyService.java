@@ -80,6 +80,7 @@ public class DirectorPolicyService {
             Map.entry("BOOKING.max_nights", 1),
             Map.entry("BOOKING.max_advance_days", 2),
             Map.entry("BOOKING.adjust_min_days_before", 3),
+            Map.entry("BOOKING.max_pending_deposit_bookings", 4),
             Map.entry("PAYMENT.deposit_percent", 0),
             Map.entry("PAYMENT.hold_hours", 1),
             Map.entry("PAYMENT.final_payment_timing", 2),
@@ -276,6 +277,8 @@ public class DirectorPolicyService {
                     String.valueOf(parseStrictIntInRange(rawValue, 1, 1095, "Thời gian đặt trước tối đa (ngày)"));
             case "BOOKING.adjust_min_days_before" ->
                     String.valueOf(parseStrictIntInRange(rawValue, 0, 365, "Số ngày tối thiểu trước nhận phòng được điều chỉnh đơn"));
+            case "BOOKING.max_pending_deposit_bookings" ->
+                    String.valueOf(parseStrictIntInRange(rawValue, 1, 20, "Số đơn chờ đặt cọc tối đa mỗi khách"));
             case "PAYMENT.deposit_percent" ->
                     String.valueOf(parseStrictIntInRange(rawValue, 1, 100, "Tỷ lệ đặt cọc bắt buộc (%)"));
             case "PAYMENT.hold_hours" ->

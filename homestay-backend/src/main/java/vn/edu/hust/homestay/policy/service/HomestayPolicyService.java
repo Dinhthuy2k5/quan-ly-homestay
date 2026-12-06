@@ -75,13 +75,15 @@ public class HomestayPolicyService {
         int maxNights = parseInt(settings.get("BOOKING.max_nights"), 30);
         int maxAdvanceDays = parseInt(settings.get("BOOKING.max_advance_days"), 365);
         int adjustMinDaysBefore = parseInt(settings.get("BOOKING.adjust_min_days_before"), 3);
-        String bookingDesc = String.format("Mỗi đơn đặt từ %d đến %d đêm; đặt trước tối đa %d ngày; được phép điều chỉnh trước ngày nhận phòng tối thiểu %d ngày.",
-                minNights, maxNights, maxAdvanceDays, adjustMinDaysBefore);
+        int maxPendingDepositBookings = parseInt(settings.get("BOOKING.max_pending_deposit_bookings"), 3);
+        String bookingDesc = String.format("Mỗi đơn đặt từ %d đến %d đêm; đặt trước tối đa %d ngày; được phép điều chỉnh trước ngày nhận phòng tối thiểu %d ngày; tối đa %d đơn chờ đặt cọc cùng lúc.",
+                minNights, maxNights, maxAdvanceDays, adjustMinDaysBefore, maxPendingDepositBookings);
         BookingPolicyDto bookingPolicy = BookingPolicyDto.builder()
                 .minNights(minNights)
                 .maxNights(maxNights)
                 .maxAdvanceDays(maxAdvanceDays)
                 .adjustMinDaysBefore(adjustMinDaysBefore)
+                .maxPendingDepositBookings(maxPendingDepositBookings)
                 .description(bookingDesc)
                 .build();
 

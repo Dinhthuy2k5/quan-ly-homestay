@@ -137,6 +137,7 @@ class DirectorPolicyTests {
 
         // Kiểm tra thứ tự các cặp khóa cốt lõi trong nhóm
         assertTrue(keysInOrder.indexOf("BOOKING.min_nights") < keysInOrder.indexOf("BOOKING.max_nights"));
+        assertTrue(keysInOrder.indexOf("BOOKING.adjust_min_days_before") < keysInOrder.indexOf("BOOKING.max_pending_deposit_bookings"));
         assertTrue(keysInOrder.indexOf("STAY.check_in_time") < keysInOrder.indexOf("STAY.check_out_deadline"));
         assertTrue(keysInOrder.indexOf("STAY.check_out_deadline") < keysInOrder.indexOf("STAY.late_checkout_rules"));
         assertTrue(keysInOrder.indexOf("STAY.late_checkout_rules") < keysInOrder.indexOf("STAY.house_rules"));
@@ -293,6 +294,28 @@ class DirectorPolicyTests {
 
         assertEquals(5, homestayPolicyService.getHomestayPolicies(homestay.getId())
                 .cancellationPolicy().refundProcessingDays());
+
+        // 6. Cập nhật BOOKING.max_pending_deposit_bookings → HomestayPolicyService phản ánh ngay & chặn ngoài miền 1..20
+        mockMvc.perform(put("/api/v1/director/policies/BOOKING/max_pending_deposit_bookings")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "5" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue", is("5")));
+
+        assertEquals(5, homestayPolicyService.getHomestayPolicies(homestay.getId())
+                .bookingPolicy().maxPendingDepositBookings());
+
+        for (String invalidCap : new String[]{"0", "21", "abc"}) {
+            mockMvc.perform(put("/api/v1/director/policies/BOOKING/max_pending_deposit_bookings")
+                            .header("Authorization", "Bearer " + directorToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"policyValue\":\"" + invalidCap + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+        }
     }
 
     @Test
