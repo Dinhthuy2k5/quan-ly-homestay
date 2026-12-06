@@ -1418,13 +1418,29 @@ public class ManagerBookingService {
                     "Đơn đặt phòng đã kết thúc kỳ lưu trú (ngày trả phòng: " + booking.getCheckOutDate() + "). Không thể nhận phòng từ ngày trả phòng trở đi");
         }
 
+        // Kiểm tra phòng vật lý có đang bị đơn cũ (CHECKED_IN chưa trả phòng) chiếm hay không
+        List<BookingRoom> bookingRooms = bookingRoomRepository.findByBookingId(booking.getId());
+        List<Long> roomIds = bookingRooms.stream().map(BookingRoom::getRoomId).toList();
+        if (!roomIds.isEmpty()) {
+            List<BookingRoomRepository.OccupiedRoomConflictProjection> occupiedConflicts =
+                    bookingRoomRepository.findOccupiedRoomConflicts(roomIds, BookingStatus.CHECKED_IN, booking.getId());
+            if (!occupiedConflicts.isEmpty()) {
+                String conflictSummary = occupiedConflicts.stream()
+                        .map(c -> c.getRoomName() + " (đơn #" + c.getBookingCode() + ")")
+                        .collect(Collectors.joining(", "));
+                throw BusinessException.conflict(
+                        "ROOM_STILL_OCCUPIED",
+                        "Không thể check-in vì phòng vẫn đang có khách lưu trú chưa trả phòng: " + conflictSummary
+                                + ". Vui lòng hoàn tất check-out đơn cũ trước."
+                );
+            }
+        }
+
         if (request != null) {
             if (request.actualGuestCount() != null) {
                 if (request.actualGuestCount() <= 0) {
                     throw BusinessException.badRequest("INVALID_GUEST_COUNT", "Số lượng khách thực tế phải lớn hơn 0");
                 }
-                List<BookingRoom> bookingRooms = bookingRoomRepository.findByBookingId(booking.getId());
-                List<Long> roomIds = bookingRooms.stream().map(BookingRoom::getRoomId).toList();
                 List<Room> rooms = roomRepository.findAllById(roomIds);
                 int totalCapacity = rooms.stream().mapToInt(r -> Byte.toUnsignedInt(r.getMaxGuests())).sum();
                 if (request.actualGuestCount() > totalCapacity) {
@@ -1481,10 +1497,9 @@ public class ManagerBookingService {
             throw BusinessException.conflict("CHECKOUT_NOT_ALLOWED",
                     "Chưa đến thời điểm nhận phòng (từ " + checkInTime + " ngày " + booking.getCheckInDate() + "). Không thể thực hiện check-out");
         }
-        if (now.isAfter(checkOutDeadlineDateTime)) {
-            throw BusinessException.conflict("CHECKOUT_NOT_ALLOWED",
-                    "Đã quá thời hạn trả phòng (hạn trả phòng không muộn hơn " + checkOutDeadline + " ngày " + booking.getCheckOutDate() + "). Không thể thực hiện check-out");
-        }
+        // Chuẩn PMS thực tế: không chặn cứng thao tác check-out khi đã quá hạn trả phòng (check_out_deadline)
+        // để tránh khóa chết đơn ở trạng thái CHECKED_IN; thay vào đó ghi nhận dấu vết trả phòng muộn vào ghi chú.
+        boolean isLateCheckOut = now.isAfter(checkOutDeadlineDateTime);
 
         // 1. Phân loại các dòng booking_services REGISTERED
         List<BookingService> bookingServices = bookingServiceRepository.findByBookingIdOrderByIdAsc(booking.getId());
@@ -1609,11 +1624,19 @@ public class ManagerBookingService {
 
         long totalCollected = paidBeforeCheckout + collectedAtCheckout;
 
-        // 4. Cập nhật booking sang CHECKED_OUT
+        // 4. Cập nhật booking sang CHECKED_OUT và ghi chú quyết toán / trả phòng muộn (nếu có)
         booking.setStatus(BookingStatus.CHECKED_OUT);
+        List<String> checkOutNotes = new ArrayList<>();
+        if (isLateCheckOut) {
+            String actualTimeLabel = now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy"));
+            checkOutNotes.add("Trả phòng muộn (" + actualTimeLabel + ", hạn " + checkOutDeadline + " " + booking.getCheckOutDate() + ")");
+        }
         if (request != null && request.note() != null && !request.note().isBlank()) {
+            checkOutNotes.add("Check-out: " + request.note().trim());
+        }
+        if (!checkOutNotes.isEmpty()) {
             String notePrefix = (booking.getNote() != null && !booking.getNote().isBlank()) ? booking.getNote() + " | " : "";
-            String updatedNote = notePrefix + "Check-out: " + request.note().trim();
+            String updatedNote = notePrefix + String.join(" | ", checkOutNotes);
             if (updatedNote.length() > BOOKING_NOTE_MAX_LENGTH) {
                 updatedNote = updatedNote.substring(0, BOOKING_NOTE_MAX_LENGTH - 3) + "...";
             }

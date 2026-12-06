@@ -325,10 +325,19 @@ function canCheckInNow(booking, todayStr) {
 
 function canCheckOutNow(booking, todayStr) {
   if (booking.status !== 'CHECKED_IN' || !booking.checkOutDate) return false;
+  if (!booking.checkInDate) return true;
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const currentDateTime = `${todayStr}T${currentTime}`;
-  return currentDateTime <= `${booking.checkOutDate}T${CHECK_OUT_DEADLINE}`;
+  return currentDateTime >= `${booking.checkInDate}T${CHECK_IN_TIME}`;
+}
+
+function isLateCheckOutNow(booking, todayStr) {
+  if (booking.status !== 'CHECKED_IN' || !booking.checkOutDate) return false;
+  const now = new Date();
+  const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const currentDateTime = `${todayStr}T${currentTime}`;
+  return currentDateTime > `${booking.checkOutDate}T${CHECK_OUT_DEADLINE}`;
 }
 
 export function OperationalScheduleCard({
@@ -455,6 +464,7 @@ export function OperationalScheduleCard({
               const isTodayCheckOut = booking.checkOutDate === todayStr;
               const showCheckInCta = canCheckInNow(booking, todayStr);
               const showCheckOutCta = canCheckOutNow(booking, todayStr);
+              const isOverdueDeparture = isLateCheckOutNow(booking, todayStr);
               const rooms = booking.rooms || [];
 
               return (
@@ -481,11 +491,15 @@ export function OperationalScheduleCard({
                           Mới nhận hôm nay
                         </span>
                       )}
-                      {(activeTab === 'departures' || activeTab === 'inHouse') && isTodayCheckOut && (
+                      {isOverdueDeparture ? (
+                        <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          Quá hạn trả phòng
+                        </span>
+                      ) : (activeTab === 'departures' || activeTab === 'inHouse') && isTodayCheckOut ? (
                         <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
                           Trả hôm nay
                         </span>
-                      )}
+                      ) : null}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-body)]">
@@ -557,10 +571,14 @@ export function OperationalScheduleCard({
                               homestayName: booking.homestayName || homestay?.name,
                             },
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-ink)] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-black"
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition ${
+                            isOverdueDeparture
+                              ? 'bg-amber-600 hover:bg-amber-700'
+                              : 'bg-[var(--color-ink)] hover:bg-black'
+                          }`}
                         >
                           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Trả phòng</span>
+                          <span>{isOverdueDeparture ? 'Trả phòng (muộn)' : 'Trả phòng'}</span>
                         </Link>
                       )}
                       <Link

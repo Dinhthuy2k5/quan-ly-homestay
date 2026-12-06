@@ -82,13 +82,44 @@ export default function ManagerCheckOutBookingPage() {
   const now = new Date();
   const currentDateTimeStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-  const checkInStartStr = booking?.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
-  const stayEndStr = booking?.checkOutDate ? `${booking.checkOutDate}T${CHECK_OUT_DEADLINE}` : null;
+  const effectiveCheckOutDeadline = (() => {
+    try {
+      const snap =
+        typeof booking?.policySnapshot === 'string'
+          ? JSON.parse(booking.policySnapshot)
+          : booking?.policySnapshot;
+      return snap?.checkOutDeadline || CHECK_OUT_DEADLINE;
+    } catch {
+      return CHECK_OUT_DEADLINE;
+    }
+  })();
 
-  const isCheckOutExpired = Boolean(stayEndStr && currentDateTimeStr > stayEndStr);
+  const checkInStartStr = booking?.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
+  const stayEndStr = booking?.checkOutDate ? `${booking.checkOutDate}T${effectiveCheckOutDeadline}` : null;
+
+  const isLateCheckOut = Boolean(stayEndStr && currentDateTimeStr > stayEndStr);
   const isCheckOutTooEarly = Boolean(checkInStartStr && currentDateTimeStr < checkInStartStr);
   const isCheckedIn = booking?.status === 'CHECKED_IN';
-  const canCheckOut = Boolean(isCheckedIn && !isCheckOutExpired && !isCheckOutTooEarly);
+  // Chuẩn PMS thực tế: cho phép check-out & quyết toán cả khi đã quá hạn trả phòng (trả phòng muộn)
+  const canCheckOut = Boolean(isCheckedIn && !isCheckOutTooEarly);
+
+  const overdueLabel = (() => {
+    if (!isLateCheckOut || !booking?.checkOutDate) return '';
+    const [year, month, day] = booking.checkOutDate.split('-').map(Number);
+    const [hours, minutes] = effectiveCheckOutDeadline.split(':').map(Number);
+    const deadlineDate = new Date(year, month - 1, day, hours, minutes, 0);
+    const diffMinutes = Math.max(0, Math.floor((now.getTime() - deadlineDate.getTime()) / 60_000));
+    const daysOver = Math.floor(diffMinutes / 1440);
+    const hoursOver = Math.floor((diffMinutes % 1440) / 60);
+    const minsOver = diffMinutes % 60;
+    if (daysOver > 0) {
+      return `${daysOver} ngày${hoursOver > 0 ? ` ${hoursOver} giờ` : ''}`;
+    }
+    if (hoursOver > 0) {
+      return `${hoursOver} giờ${minsOver > 0 ? ` ${minsOver} phút` : ''}`;
+    }
+    return `${Math.max(1, minsOver)} phút`;
+  })();
 
   const nights =
     booking?.checkInDate && booking?.checkOutDate
@@ -152,12 +183,6 @@ export default function ManagerCheckOutBookingPage() {
 
     if (!isCheckedIn) {
       setFormError('Đơn đặt phòng phải ở trạng thái Đang lưu trú để thực hiện trả phòng.');
-      return;
-    }
-    if (isCheckOutExpired) {
-      setFormError(
-        `Đã quá hạn trả phòng (hạn trả phòng: ${CHECK_OUT_DEADLINE} ngày ${formatDate(booking.checkOutDate)}). Vui lòng đối soát lại.`
-      );
       return;
     }
     if (isCheckOutTooEarly) {
@@ -336,14 +361,16 @@ export default function ManagerCheckOutBookingPage() {
             </Link>
           </div>
         </div>
-      ) : isCheckOutExpired ? (
-        <div className="flex items-start gap-3 rounded-2xl border border-[var(--color-danger)]/25 bg-[var(--color-danger-soft)] p-4 text-sm">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-danger)]" />
+      ) : isLateCheckOut ? (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
           <div className="space-y-1">
-            <p className="font-bold text-[var(--color-ink)]">Đã quá thời hạn trả phòng</p>
-            <p className="text-[var(--color-body)]">
-              Hạn trả phòng tiêu chuẩn là <strong>{CHECK_OUT_DEADLINE}</strong> ngày{' '}
-              <strong>{formatDate(booking.checkOutDate)}</strong>. Vui lòng kiểm tra lại với quản trị viên.
+            <p className="font-bold text-amber-950">
+              Trả phòng muộn (quá hạn {overdueLabel})
+            </p>
+            <p className="text-amber-900 leading-relaxed">
+              Hạn trả phòng tiêu chuẩn là <strong>{effectiveCheckOutDeadline}</strong> ngày{' '}
+              <strong>{formatDate(booking.checkOutDate)}</strong>. Hệ thống vẫn cho phép bạn chốt dịch vụ, thu công nợ còn lại và hoàn tất Check-out để giải phóng phòng cho lượt khách tiếp theo (thời điểm trả muộn sẽ được ghi nhận tự động vào ghi chú đơn).
             </p>
           </div>
         </div>

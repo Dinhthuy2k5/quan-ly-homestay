@@ -2918,23 +2918,100 @@ class ManagerBookingTests {
     }
 
     @Test
-    @DisplayName("API-MGR-STAY-02: Check-out thất bại khi đã quá 08:00 ngày trả phòng - 409 CHECKOUT_NOT_ALLOWED")
-    void checkOut_After08AMDeadline_Fails() throws Exception {
+    @DisplayName("API-MGR-STAY-02: Cho phép trả phòng muộn sau 08:00 ngày check-out, tất toán thành công và ghi dấu vết vào ghi chú")
+    void checkOut_After08AMDeadline_SucceedsAsLateCheckout() throws Exception {
         LocalDate checkIn = LocalDate.now().minusDays(2);
         LocalDate checkOut = LocalDate.now();
         Booking booking = createSampleBooking(homestay1Id, room1, "HS-L8-" + UUID.randomUUID().toString().substring(0, 4),
-                "0988900099", "Khách Quá Giờ Checkout", checkIn, checkOut, BookingStatus.CHECKED_IN);
+                "0988900099", "Khách Trả Phòng Muộn", checkIn, checkOut, BookingStatus.CHECKED_IN);
 
+        // Giả lập đồng hồ lúc 10:00 sáng ngày trả phòng (muộn 2 tiếng so với hạn 08:00)
         managerBookingService.setClock(Clock.fixed(
-                LocalDateTime.of(checkOut, LocalTime.of(8, 30)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
+                LocalDateTime.of(checkOut, LocalTime.of(10, 0)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
                 ZoneId.of("Asia/Ho_Chi_Minh")
         ));
 
+        String payload = """
+                {
+                  "usedBookingServiceIds": [],
+                  "unusedBookingServiceIds": [],
+                  "payment": {
+                    "amount": 1000000,
+                    "method": "CASH",
+                    "note": "Thu đủ tiền phòng khi khách trả muộn lúc 10h"
+                  },
+                  "note": "Khách bàn giao phòng sạch sẽ"
+                }
+                """;
+
         mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/check-out")
-                        .header("Authorization", "Bearer " + tokenMgr1))
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.status", is("CHECKED_OUT")))
+                .andExpect(jsonPath("$.data.collectedAtCheckout", is(1000000)))
+                .andExpect(jsonPath("$.data.outstandingAmount", is(0)));
+
+        Booking updated = bookingRepository.findById(booking.getId()).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals(BookingStatus.CHECKED_OUT, updated.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(updated.getNote() != null && updated.getNote().contains("Trả phòng muộn"));
+        org.junit.jupiter.api.Assertions.assertTrue(updated.getNote().contains("Khách bàn giao phòng sạch sẽ"));
+    }
+
+    @Test
+    @DisplayName("API-MGR-STAY-01 & 02: Chặn check-in khách mới khi phòng còn đơn cũ CHECKED_IN (409 ROOM_STILL_OCCUPIED), sau đó cho check-in ngay khi đơn cũ check-out muộn xong")
+    void checkIn_BlockedWhenRoomStillOccupied_ThenSucceedsAfterLateCheckout() throws Exception {
+        LocalDate turnoverDate = LocalDate.now();
+        // Đơn cũ ở đêm hôm qua -> hôm nay, đã quá 08:00 nhưng vẫn đang CHECKED_IN
+        Booking oldBooking = createSampleBooking(homestay1Id, room1, "HS-OLD-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900081", "Khách Cũ Trả Muộn", turnoverDate.minusDays(1), turnoverDate, BookingStatus.CHECKED_IN);
+        // Đơn mới đặt cùng phòng room1 cho đêm hôm nay -> ngày mai (không trùng booking_room_nights)
+        Booking newBooking = createSampleBooking(homestay1Id, room1, "HS-NEW-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900082", "Khách Mới Nhận Phòng", turnoverDate, turnoverDate.plusDays(1), BookingStatus.CONFIRMED);
+
+        // Giả lập lúc 11:30 ngày giao ca (đã đến giờ check-in khách mới nhưng khách cũ chưa check-out)
+        managerBookingService.setClock(Clock.fixed(
+                LocalDateTime.of(turnoverDate, LocalTime.of(11, 30)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
+                ZoneId.of("Asia/Ho_Chi_Minh")
+        ));
+
+        // 1. Check-in đơn mới phải bị chặn với 409 ROOM_STILL_OCCUPIED
+        mockMvc.perform(post("/api/v1/manager/bookings/" + newBooking.getId() + "/check-in")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.success", is(false)))
-                .andExpect(jsonPath("$.error.code", is("CHECKOUT_NOT_ALLOWED")));
+                .andExpect(jsonPath("$.error.code", is("ROOM_STILL_OCCUPIED")));
+
+        // 2. Manager tiến hành check-out muộn cho đơn cũ
+        String checkOutPayload = """
+                {
+                  "usedBookingServiceIds": [],
+                  "unusedBookingServiceIds": [],
+                  "payment": {
+                    "amount": 1000000,
+                    "method": "CASH"
+                  }
+                }
+                """;
+        mockMvc.perform(post("/api/v1/manager/bookings/" + oldBooking.getId() + "/check-out")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(checkOutPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("CHECKED_OUT")));
+
+        // 3. Ngay sau khi đơn cũ check-out xong, check-in đơn mới thành công
+        mockMvc.perform(post("/api/v1/manager/bookings/" + newBooking.getId() + "/check-in")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.status", is("CHECKED_IN")));
     }
 
     @Test

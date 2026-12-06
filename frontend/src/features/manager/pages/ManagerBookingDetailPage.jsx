@@ -403,7 +403,9 @@ export default function ManagerBookingDetailPage() {
   const currentDateTimeStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
   const checkInStartStr = booking?.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
-  const stayEndStr = booking?.checkOutDate ? `${booking.checkOutDate}T${CHECK_OUT_DEADLINE}` : null;
+  const stayEndStr = booking?.checkOutDate
+    ? `${booking.checkOutDate}T${effectivePolicy.checkOutDeadline || CHECK_OUT_DEADLINE}`
+    : null;
 
   const isBeforeCheckInDate = Boolean(booking?.checkInDate && todayStr < booking.checkInDate);
   const isCheckInTooEarly = Boolean(checkInStartStr && currentDateTimeStr < checkInStartStr);
@@ -440,7 +442,7 @@ export default function ManagerBookingDetailPage() {
 
   const isCheckOutExpired = Boolean(stayEndStr && currentDateTimeStr > stayEndStr);
   const isCheckOutTooEarly = Boolean(checkInStartStr && currentDateTimeStr < checkInStartStr);
-  const canCheckOut = Boolean(booking?.status === 'CHECKED_IN' && !isCheckOutExpired && !isCheckOutTooEarly);
+  const canCheckOut = Boolean(booking?.status === 'CHECKED_IN' && !isCheckOutTooEarly);
 
   const handleOpenBookServiceModal = async () => {
     setBookServiceError('');
@@ -756,25 +758,19 @@ export default function ManagerBookingDetailPage() {
               </div>
             ) : null
           )}
-          {booking.status === 'CHECKED_IN' && (
-            canCheckOut ? (
-              <Link
-                to={`/manager/bookings/${booking.id}/check-out`}
-                state={{ booking }}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-xs"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>Check-out trả phòng</span>
-              </Link>
-            ) : isCheckOutExpired ? (
-              <div
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
-                title={`Đã quá hạn trả phòng (${CHECK_OUT_DEADLINE} ngày ${formatDate(booking.checkOutDate)})`}
-              >
-                <AlertCircle className="h-4 w-4 text-rose-600" />
-                <span>Quá hạn trả phòng ({CHECK_OUT_DEADLINE})</span>
-              </div>
-            ) : null
+          {booking.status === 'CHECKED_IN' && canCheckOut && (
+            <Link
+              to={`/manager/bookings/${booking.id}/check-out`}
+              state={{ booking }}
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold text-white active:scale-[0.98] transition-all shadow-xs ${
+                isCheckOutExpired
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
+            >
+              <LogOut className="h-4 w-4" />
+              <span>{isCheckOutExpired ? 'Check-out trả phòng (muộn)' : 'Check-out trả phòng'}</span>
+            </Link>
           )}
           {(booking.status === 'PENDING_DEPOSIT' || booking.status === 'CONFIRMED') && (
             <button
@@ -1503,24 +1499,35 @@ export default function ManagerBookingDetailPage() {
               <p className={`text-xs sm:text-sm leading-relaxed ${isCheckOutExpired ? 'text-amber-900' : 'text-indigo-800'}`}>
                 Đơn đặt phòng đang trong giai đoạn phục vụ lưu trú. Quản lý có thể kiểm tra danh sách dịch vụ đã dùng, quyết toán tiền phòng và dịch vụ khi khách hoàn tất lưu trú.
               </p>
-              {isCheckOutExpired ? (
+              {isCheckOutExpired && (
                 <div className="rounded-xl border border-amber-300 bg-white p-3.5 text-xs text-amber-950 space-y-1.5 shadow-2xs">
-                  <div className="flex items-center gap-1.5 font-bold text-rose-700">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>Đã quá hạn trả phòng ({CHECK_OUT_DEADLINE} ngày {formatDate(booking.checkOutDate)})</span>
+                  <div className="flex items-center gap-1.5 font-bold text-amber-800">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span>
+                      Đã quá hạn trả phòng ({effectivePolicy.checkOutDeadline || CHECK_OUT_DEADLINE} ngày {formatDate(booking.checkOutDate)})
+                    </span>
                   </div>
                   <p className="text-2xs text-[var(--color-muted)] leading-relaxed">
-                    Theo quy định, thời hạn trả phòng không được muộn hơn {CHECK_OUT_DEADLINE} ngày kết thúc lưu trú. Hiện đã quá khung giờ cho phép check-out tiêu chuẩn. Vui lòng liên hệ quản trị viên hoặc đối soát lại thông tin đơn.
+                    Khách trả phòng muộn hoặc đơn chưa được chốt sổ đúng giờ. Bạn vẫn có thể tiến hành Check-out để quyết toán dịch vụ, thu công nợ còn lại và giải phóng phòng cho lượt khách tiếp theo.
                   </p>
                 </div>
-              ) : (
+              )}
+              {canCheckOut && (
                 <Link
                   to={`/manager/bookings/${booking.id}/check-out`}
                   state={{ booking }}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 active:scale-[0.98] transition-all shadow-xs text-center"
+                  className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white active:scale-[0.98] transition-all shadow-xs text-center ${
+                    isCheckOutExpired
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-indigo-600 hover:bg-indigo-700'
+                  }`}
                 >
                   <LogOut className="h-4 w-4" />
-                  <span>Tiến hành Check-out (Trả phòng & Quyết toán)</span>
+                  <span>
+                    {isCheckOutExpired
+                      ? 'Tiến hành Check-out (Trả phòng muộn & Quyết toán)'
+                      : 'Tiến hành Check-out (Trả phòng & Quyết toán)'}
+                  </span>
                 </Link>
               )}
             </div>

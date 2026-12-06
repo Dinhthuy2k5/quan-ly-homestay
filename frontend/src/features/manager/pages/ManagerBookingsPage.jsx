@@ -498,10 +498,14 @@ export default function ManagerBookingsPage() {
               currentDateTimeStr >= checkInStartStr &&
               todayStr < booking.checkOutDate
             );
-            const canCheckOut = Boolean(
+            const isLateCheckOut = Boolean(
               booking.status === 'CHECKED_IN' &&
               stayEndStr &&
-              currentDateTimeStr <= stayEndStr
+              currentDateTimeStr > stayEndStr
+            );
+            const canCheckOut = Boolean(
+              booking.status === 'CHECKED_IN' &&
+              (!checkInStartStr || currentDateTimeStr >= checkInStartStr)
             );
 
             const daysUntilCheckIn = (() => {
@@ -552,8 +556,16 @@ export default function ManagerBookingsPage() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge type="booking" status={booking.status} />
+                    {isLateCheckOut && (
+                      <span
+                        className="inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800"
+                        title={`Đã quá hạn trả phòng (${CHECK_OUT_DEADLINE} ngày ${formatDate(booking.checkOutDate)})`}
+                      >
+                        Quá hạn trả phòng
+                      </span>
+                    )}
                     {canCheckIn && (
                       <Link
                         to={`/manager/bookings/${booking.id}`}
@@ -569,11 +581,19 @@ export default function ManagerBookingsPage() {
                       <Link
                         to={`/manager/bookings/${booking.id}/check-out`}
                         state={{ booking: { ...booking, homestayId: booking.homestayId || homestay?.id, homestayName: booking.homestayName || homestay?.name } }}
-                        className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700 transition-colors shadow-2xs"
-                        title="Tiến hành trả phòng và quyết toán"
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold text-white transition-colors shadow-2xs ${
+                          isLateCheckOut
+                            ? 'bg-amber-600 hover:bg-amber-700'
+                            : 'bg-indigo-600 hover:bg-indigo-700'
+                        }`}
+                        title={
+                          isLateCheckOut
+                            ? 'Khách trả phòng muộn — tiến hành trả phòng và quyết toán'
+                            : 'Tiến hành trả phòng và quyết toán'
+                        }
                       >
                         <LogOut className="h-3.5 w-3.5" />
-                        <span>Trả phòng</span>
+                        <span>{isLateCheckOut ? 'Trả phòng (muộn)' : 'Trả phòng'}</span>
                       </Link>
                     )}
                     {canAdjust && (

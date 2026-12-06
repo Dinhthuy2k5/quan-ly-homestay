@@ -24,6 +24,7 @@ export const ERROR_MESSAGES = {
   USER_NOT_MANAGER: 'Tài khoản được chọn không có vai trò Quản lý (MANAGER).',
   ROOM_NOT_FOUND: 'Không tìm thấy phòng được yêu cầu.',
   ROOM_NOT_AVAILABLE: 'Phòng không còn trống trong khoảng ngày đã chọn. Vui lòng chọn ngày khác.',
+  ROOM_STILL_OCCUPIED: 'Phòng hiện vẫn đang có khách lưu trú chưa trả phòng. Vui lòng hoàn tất check-out đơn cũ trước.',
   ROOM_LOCKED: 'Phòng đang tạm khóa.',
   ROOM_CAPACITY_EXCEEDED: 'Số khách vượt quá sức chứa tối đa của phòng.',
   ROOM_NAME_EXISTS: 'Tên phòng này đã tồn tại trong cơ sở homestay. Vui lòng chọn tên khác.',
@@ -101,7 +102,8 @@ export function getErrorMessage(err) {
       serverError?.code === 'INVALID_DATE_RANGE' ||
       serverError?.code === 'PRICE_RULE_CONFLICT' ||
       serverError?.code === 'INVALID_PRICE_RULE' ||
-      serverError?.code === 'INVALID_POLICY_VALUE') &&
+      serverError?.code === 'INVALID_POLICY_VALUE' ||
+      serverError?.code === 'ROOM_STILL_OCCUPIED') &&
     serverError?.message
   ) {
     return serverError.message;
