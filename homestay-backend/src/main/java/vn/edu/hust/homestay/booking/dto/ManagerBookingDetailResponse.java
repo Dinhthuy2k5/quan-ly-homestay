@@ -33,6 +33,7 @@ public record ManagerBookingDetailResponse(
         Short guestCount,
         String note,
         Long roomTotalPrice,
+        Long lateCheckoutFee,
         Long depositAmount,
         Long paidAmount,
         Long outstandingAmount,

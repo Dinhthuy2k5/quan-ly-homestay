@@ -40,6 +40,9 @@ import vn.edu.hust.homestay.booking.dto.CheckOutBookingRequest;
 import vn.edu.hust.homestay.booking.dto.CheckOutBookingResponse;
 import vn.edu.hust.homestay.booking.dto.BookingBalanceResponse;
 import vn.edu.hust.homestay.booking.dto.CustomerDepositProof;
+import vn.edu.hust.homestay.booking.dto.ExtendStayPreviewResponse;
+import vn.edu.hust.homestay.booking.dto.ExtendStayRequest;
+import vn.edu.hust.homestay.booking.dto.ExtendStayResponse;
 import vn.edu.hust.homestay.booking.dto.ManagerRecordDepositRequest;
 import vn.edu.hust.homestay.booking.dto.ManagerRecordDepositResponse;
 import vn.edu.hust.homestay.booking.entity.Booking.BookingStatus;
@@ -212,6 +215,34 @@ public class ManagerBookingController {
     ) {
         CheckOutBookingResponse response = managerBookingService.checkOut(principal, bookingId, request);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @Operation(summary = "API-MGR-STAY-03 (Preview): Xem trước tình trạng phòng trống và chi phí khi gia hạn lưu trú")
+    @GetMapping("/{bookingId}/extend-preview")
+    public ResponseEntity<ApiResponse<ExtendStayPreviewResponse>> previewExtendStay(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long bookingId,
+            @RequestParam String newCheckOutDate
+    ) {
+        LocalDate parsedDate;
+        try {
+            parsedDate = LocalDate.parse(newCheckOutDate.trim());
+        } catch (Exception exception) {
+            throw BusinessException.badRequest("INVALID_DATE_RANGE", "Ngày trả phòng mới phải theo định dạng YYYY-MM-DD");
+        }
+        return ResponseEntity.ok(ApiResponse.ok(
+                managerBookingService.previewExtendStay(principal, bookingId, parsedDate)));
+    }
+
+    @Operation(summary = "API-MGR-STAY-03: Gia hạn lưu trú cho đơn đang CHECKED_IN")
+    @PostMapping("/{bookingId}/extend")
+    public ResponseEntity<ApiResponse<ExtendStayResponse>> extendStay(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long bookingId,
+            @Valid @RequestBody ExtendStayRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                managerBookingService.extendStay(principal, bookingId, request)));
     }
 
     @Operation(summary = "API-MGR-BOOK-07: Xem cân đối tài chính booking phục vụ check-out và quản lý lưu trú")

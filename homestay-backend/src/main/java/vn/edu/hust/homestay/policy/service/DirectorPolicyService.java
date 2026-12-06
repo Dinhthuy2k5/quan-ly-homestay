@@ -88,7 +88,8 @@ public class DirectorPolicyService {
             Map.entry("PAYMENT.bank_account_holder", 5),
             Map.entry("STAY.check_in_time", 0),
             Map.entry("STAY.check_out_deadline", 1),
-            Map.entry("STAY.house_rules", 2),
+            Map.entry("STAY.late_checkout_rules", 2),
+            Map.entry("STAY.house_rules", 3),
             Map.entry("CANCELLATION.refund_rules", 0),
             Map.entry("CANCELLATION.refund_processing_days", 1)
     );
@@ -317,6 +318,7 @@ public class DirectorPolicyService {
                 }
                 yield newCheckOut.format(TIME_FORMATTER);
             }
+            case "STAY.late_checkout_rules" -> validateAndNormalizeLateCheckoutRules(rawValue);
             case "STAY.house_rules" -> validateHouseRules(rawValue);
             case "CANCELLATION.refund_rules" -> validateAndNormalizeRefundRules(rawValue);
             case "CANCELLATION.refund_processing_days" ->
@@ -544,6 +546,154 @@ public class DirectorPolicyService {
         }
     }
 
+    /**
+     * Kiểm tra toàn diện JSON STAY.late_checkout_rules:
+     * - Mảng JSON 1..10 mốc, mỗi mốc có max_overdue_minutes (null hoặc số nguyên 1..1440 phút) và surcharge_percent (0..100%).
+     * - Bắt buộc có đúng 1 mốc catch-all (max_overdue_minutes = null) cho trường hợp trễ vượt mốc cao nhất.
+     * - Các mốc số phút hữu hạn không trùng lặp; tỷ lệ phụ thu phải đơn điệu không giảm khi trễ lâu hơn.
+     * - Trả chuỗi JSON chuẩn hóa sắp tăng dần theo max_overdue_minutes, mốc null đặt cuối cùng.
+     */
+    private String validateAndNormalizeLateCheckoutRules(String rawJson) {
+        String trimmed = rawJson.trim();
+        if (trimmed.isEmpty()) {
+            throw BusinessException.badRequest(
+                    "INVALID_POLICY_VALUE",
+                    "Biểu phụ thu trả phòng muộn (late_checkout_rules) không được để trống"
+            );
+        }
+
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(trimmed);
+        } catch (JsonProcessingException exception) {
+            throw BusinessException.badRequest(
+                    "INVALID_POLICY_VALUE",
+                    "Biểu phụ thu trả phòng muộn phải là chuỗi JSON mảng hợp lệ"
+            );
+        }
+
+        if (root == null || !root.isArray() || root.isEmpty()) {
+            throw BusinessException.badRequest(
+                    "INVALID_POLICY_VALUE",
+                    "Biểu phụ thu trả phòng muộn phải là mảng JSON gồm ít nhất 1 mốc"
+            );
+        }
+        if (root.size() > MAX_REFUND_TIERS) {
+            throw BusinessException.badRequest(
+                    "INVALID_POLICY_VALUE",
+                    "Biểu phụ thu trả phòng muộn chỉ hỗ trợ tối đa " + MAX_REFUND_TIERS + " mốc"
+            );
+        }
+
+        List<LateCheckoutTier> finiteTiers = new ArrayList<>();
+        LateCheckoutTier catchAllTier = null;
+        Set<Integer> seenMinutes = new HashSet<>();
+
+        for (JsonNode node : root) {
+            if (!node.isObject()) {
+                throw BusinessException.badRequest(
+                        "INVALID_POLICY_VALUE",
+                        "Mỗi mốc phụ thu phải là đối tượng JSON chứa max_overdue_minutes và surcharge_percent"
+                );
+            }
+            if (!node.has("max_overdue_minutes")) {
+                throw BusinessException.badRequest(
+                        "INVALID_POLICY_VALUE",
+                        "Mỗi mốc phụ thu phải khai báo trường max_overdue_minutes (số phút hoặc null)"
+                );
+            }
+            JsonNode minutesNode = node.get("max_overdue_minutes");
+            JsonNode percentNode = node.get("surcharge_percent");
+            if (percentNode == null || !percentNode.isIntegralNumber()) {
+                throw BusinessException.badRequest(
+                        "INVALID_POLICY_VALUE",
+                        "Tỷ lệ phụ thu (surcharge_percent) phải là số nguyên từ 0 đến 100%"
+                );
+            }
+            int percent = percentNode.asInt();
+            if (percent < 0 || percent > 100) {
+                throw BusinessException.badRequest(
+                        "INVALID_POLICY_VALUE",
+                        "Tỷ lệ phụ thu (surcharge_percent) phải nằm trong khoảng 0 đến 100%"
+                );
+            }
+
+            if (minutesNode == null || minutesNode.isNull()) {
+                if (catchAllTier != null) {
+                    throw BusinessException.badRequest(
+                            "INVALID_POLICY_VALUE",
+                            "Chỉ được có duy nhất 1 mốc vượt ngưỡng cao nhất (max_overdue_minutes = null)"
+                    );
+                }
+                catchAllTier = new LateCheckoutTier(null, percent);
+            } else {
+                if (!minutesNode.isIntegralNumber()) {
+                    throw BusinessException.badRequest(
+                            "INVALID_POLICY_VALUE",
+                            "Ngưỡng số phút trễ (max_overdue_minutes) phải là số nguyên dương từ 1 đến 1440 hoặc null"
+                    );
+                }
+                int minutes = minutesNode.asInt();
+                if (minutes < 1 || minutes > 1440) {
+                    throw BusinessException.badRequest(
+                            "INVALID_POLICY_VALUE",
+                            "Ngưỡng số phút trễ (max_overdue_minutes) phải nằm trong khoảng 1 đến 1440 phút (24 giờ)"
+                    );
+                }
+                if (!seenMinutes.add(minutes)) {
+                    throw BusinessException.badRequest(
+                            "INVALID_POLICY_VALUE",
+                            "Ngưỡng trễ " + minutes + " phút đang bị trùng lặp"
+                    );
+                }
+                finiteTiers.add(new LateCheckoutTier(minutes, percent));
+            }
+        }
+
+        if (catchAllTier == null) {
+            throw BusinessException.badRequest(
+                    "INVALID_POLICY_VALUE",
+                    "Biểu phụ thu bắt buộc phải có 1 mốc vượt ngưỡng cao nhất (max_overdue_minutes = null)"
+            );
+        }
+
+        // Sắp tăng dần các mốc hữu hạn rồi gắn mốc catch-all (null) ở cuối
+        finiteTiers.sort(Comparator.comparingInt(LateCheckoutTier::maxOverdueMinutes));
+        List<LateCheckoutTier> ordered = new ArrayList<>(finiteTiers.size() + 1);
+        ordered.addAll(finiteTiers);
+        ordered.add(catchAllTier);
+
+        // Kiểm tra tính đơn điệu không giảm: trễ càng lâu, % phụ thu phải >= mốc ngắn hơn
+        for (int i = 1; i < ordered.size(); i++) {
+            LateCheckoutTier longer = ordered.get(i);
+            LateCheckoutTier shorter = ordered.get(i - 1);
+            if (longer.surchargePercent() < shorter.surchargePercent()) {
+                throw BusinessException.badRequest(
+                        "INVALID_POLICY_VALUE",
+                        "Tỷ lệ phụ thu không hợp lý: mức trễ lâu hơn (" + longer.surchargePercent()
+                                + "%) không được thấp hơn mức trễ ngắn hơn (" + shorter.surchargePercent() + "%)"
+                );
+            }
+        }
+
+        ArrayNode normalizedArray = objectMapper.createArrayNode();
+        for (LateCheckoutTier tier : ordered) {
+            ObjectNode obj = objectMapper.createObjectNode();
+            if (tier.maxOverdueMinutes() == null) {
+                obj.putNull("max_overdue_minutes");
+            } else {
+                obj.put("max_overdue_minutes", tier.maxOverdueMinutes());
+            }
+            obj.put("surcharge_percent", tier.surchargePercent());
+            normalizedArray.add(obj);
+        }
+        try {
+            return objectMapper.writeValueAsString(normalizedArray);
+        } catch (JsonProcessingException exception) {
+            throw BusinessException.badRequest("INVALID_POLICY_VALUE", "Không thể chuẩn hóa dữ liệu JSON phụ thu trả muộn");
+        }
+    }
+
     /** Kiểm tra tổng quát theo valueType cho các khóa chính sách mở rộng trong tương lai. */
     private String validateGenericByType(String valueType, String rawValue) {
         String trimmed = rawValue.trim();
@@ -636,4 +786,7 @@ public class DirectorPolicyService {
 
     /** Một bậc hoàn tiền cọc (số ngày trước nhận phòng -> tỷ lệ hoàn %). */
     private record RefundTier(int days, int percent) {}
+
+    /** Một bậc phụ thu trả phòng muộn (ngưỡng số phút trễ tối đa hoặc null -> tỷ lệ phụ thu % giá đêm cuối). */
+    private record LateCheckoutTier(Integer maxOverdueMinutes, int surchargePercent) {}
 }

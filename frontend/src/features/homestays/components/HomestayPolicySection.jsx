@@ -11,6 +11,31 @@ import {
   CalendarCheck,
 } from 'lucide-react';
 
+function formatOverdueDuration(minutes) {
+  if (minutes >= 60 && minutes % 60 === 0) {
+    return `${minutes / 60} giờ`;
+  }
+  if (minutes > 60) {
+    return `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
+  }
+  return `${minutes} phút`;
+}
+
+function getLateCheckoutRuleRangeLabel(rules, index) {
+  const current = rules[index];
+  const prev = index > 0 ? rules[index - 1] : null;
+  if (current?.maxOverdueMinutes == null) {
+    if (prev?.maxOverdueMinutes != null) {
+      return `Trễ trên ${formatOverdueDuration(prev.maxOverdueMinutes)}`;
+    }
+    return 'Trả phòng muộn sau giờ quy định';
+  }
+  if (!prev || prev.maxOverdueMinutes == null) {
+    return `Trễ ≤ ${formatOverdueDuration(current.maxOverdueMinutes)}`;
+  }
+  return `Trễ trên ${formatOverdueDuration(prev.maxOverdueMinutes)} – ${formatOverdueDuration(current.maxOverdueMinutes)}`;
+}
+
 /**
  * Component hiển thị thông tin Chính sách & Quy định lưu trú của homestay.
  * Dùng chung cho cả màn hình chi tiết của khách hàng (HomestayDetailPage)
@@ -110,11 +135,53 @@ export function HomestayPolicySection({
                 <p className="mt-0.5 text-xs text-[var(--color-muted)]">sáng ngày check-out</p>
               </div>
             </div>
+
+            {Array.isArray(stayPolicy?.lateCheckoutRules) && stayPolicy.lateCheckoutRules.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <span className="text-xs font-semibold text-[var(--color-ink)]">
+                    Phụ thu trả phòng muộn
+                  </span>
+                  <span className="text-[11px] text-[var(--color-muted)]">
+                    Tính theo % giá đêm cuối
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {stayPolicy.lateCheckoutRules.map((rule, idx, allRules) => {
+                    const percent = Number(rule.surchargePercent ?? 0);
+                    const isFree = percent === 0;
+                    const isMedium = percent > 0 && percent <= 50;
+
+                    return (
+                      <div
+                        key={rule.maxOverdueMinutes ?? `catch-all-${idx}`}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-gray-100 bg-gray-50/50 px-2.5 py-2 text-xs"
+                      >
+                        <span className="font-medium text-[var(--color-body)]">
+                          {getLateCheckoutRuleRangeLabel(allRules, idx)}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            isFree
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : isMedium
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {isFree ? 'Miễn phụ thu (0%)' : `Phụ thu ${percent}%`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <p className="mt-4 flex items-center gap-1.5 text-xs text-[var(--color-muted)] border-t border-[var(--color-border)] pt-3">
             <Info className="h-4 w-4 shrink-0 text-[var(--color-muted)]" />
-            <span>Liên hệ hotline của homestay nếu bạn có nhu cầu check-in sớm hoặc check-out trễ.</span>
+            <span>Liên hệ hotline của homestay nếu bạn có nhu cầu check-in sớm, check-out trễ hoặc gia hạn lưu trú.</span>
           </p>
         </div>
 

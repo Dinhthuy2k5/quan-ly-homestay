@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Clock,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { bookManagerServiceApi, cancelManagerBookingApi, cancelManagerServiceApi, checkInManagerBookingApi, confirmManagerRefundApi, fetchManagerBookingDetailApi, fetchManagerDepositProofApi, getManagerBookingBalanceApi, getManagerHomestayPoliciesApi, getManagerServicesApi, recordManagerDirectDepositApi, reviewManagerDepositApi } from '../api';
 import OptionalNotePicker from '../../../components/ui/OptionalNotePicker';
+import ExtendStayModal from '../components/ExtendStayModal';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import BankSelect from '../../../components/ui/BankSelect';
 import { fileUrl } from '../../../lib/api/client';
@@ -154,6 +156,7 @@ export default function ManagerBookingDetailPage() {
   const [checkInNote, setCheckInNote] = useState('');
   const [checkInSubmitting, setCheckInSubmitting] = useState(false);
   const [checkInError, setCheckInError] = useState('');
+  const [extendModalOpen, setExtendModalOpen] = useState(() => Boolean(location.state?.openExtendStay));
 
   useEffect(() => {
     if (booking && booking.status === 'CONFIRMED' && location.state?.openCheckIn) {
@@ -180,6 +183,12 @@ export default function ManagerBookingDetailPage() {
       navigate(`/manager/bookings/${booking.id}/check-out`, { replace: true, state: { booking } });
     }
   }, [booking, location.state, navigate]);
+
+  useEffect(() => {
+    if (booking && booking.status === 'CHECKED_IN' && location.state?.openExtendStay) {
+      window.history.replaceState({}, document.title);
+    }
+  }, [booking, location.state]);
 
   useEffect(() => {
     let active = true;
@@ -757,6 +766,16 @@ export default function ManagerBookingDetailPage() {
                 <span>Đã kết thúc kỳ lưu trú</span>
               </div>
             ) : null
+          )}
+          {booking.status === 'CHECKED_IN' && (
+            <button
+              type="button"
+              onClick={() => setExtendModalOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 transition-colors shadow-xs cursor-pointer"
+            >
+              <CalendarPlus className="h-4 w-4" />
+              <span>Gia hạn lưu trú</span>
+            </button>
           )}
           {booking.status === 'CHECKED_IN' && canCheckOut && (
             <Link
@@ -1351,6 +1370,15 @@ export default function ManagerBookingDetailPage() {
                 </div>
               )}
 
+              {Number(balance?.lateCheckoutFee ?? booking.lateCheckoutFee ?? 0) > 0 && (
+                <div className="flex justify-between items-center text-amber-800">
+                  <span className="font-medium">Phụ thu trả phòng muộn:</span>
+                  <span className="font-bold text-base sm:text-lg">
+                    {formatVnd(balance?.lateCheckoutFee ?? booking.lateCheckoutFee)}
+                  </span>
+                </div>
+              )}
+
               {booking.status === 'PENDING_DEPOSIT' && (
                 <div className="flex justify-between items-center text-[var(--color-body)]">
                   <span className="font-medium">Tiền cọc yêu cầu:</span>
@@ -1512,24 +1540,34 @@ export default function ManagerBookingDetailPage() {
                   </p>
                 </div>
               )}
-              {canCheckOut && (
-                <Link
-                  to={`/manager/bookings/${booking.id}/check-out`}
-                  state={{ booking }}
-                  className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white active:scale-[0.98] transition-all shadow-xs text-center ${
-                    isCheckOutExpired
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-indigo-600 hover:bg-indigo-700'
-                  }`}
+              <div className="space-y-2">
+                {canCheckOut && (
+                  <Link
+                    to={`/manager/bookings/${booking.id}/check-out`}
+                    state={{ booking }}
+                    className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white active:scale-[0.98] transition-all shadow-xs text-center ${
+                      isCheckOutExpired
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-indigo-600 hover:bg-indigo-700'
+                    }`}
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>
+                      {isCheckOutExpired
+                        ? 'Tiến hành Check-out (Trả phòng muộn & Quyết toán)'
+                        : 'Tiến hành Check-out (Trả phòng & Quyết toán)'}
+                    </span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setExtendModalOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-indigo-700 hover:bg-indigo-50 transition-colors shadow-2xs cursor-pointer"
                 >
-                  <LogOut className="h-4 w-4" />
-                  <span>
-                    {isCheckOutExpired
-                      ? 'Tiến hành Check-out (Trả phòng muộn & Quyết toán)'
-                      : 'Tiến hành Check-out (Trả phòng & Quyết toán)'}
-                  </span>
-                </Link>
-              )}
+                  <CalendarPlus className="h-4 w-4" />
+                  <span>Gia hạn lưu trú (thêm đêm)</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -2529,6 +2567,19 @@ export default function ManagerBookingDetailPage() {
           </div>
         </div>
       )}
+
+      <ExtendStayModal
+        open={extendModalOpen && booking?.status === 'CHECKED_IN'}
+        booking={booking}
+        onClose={() => setExtendModalOpen(false)}
+        onExtended={(result) => {
+          setExtendModalOpen(false);
+          setAdjustSuccessToast(
+            `Đã gia hạn lưu trú đến ${formatDate(result?.newCheckOutDate)} (+${result?.addedNights || 0} đêm, phát sinh ${formatVnd(result?.addedRoomPrice || 0)}).`
+          );
+          setReloadKey((k) => k + 1);
+        }}
+      />
 
     </div>
   );

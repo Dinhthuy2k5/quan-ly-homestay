@@ -123,6 +123,95 @@ function parseInitialRefundTiers(rawJson) {
   ];
 }
 
+function parseInitialLateCheckoutTiers(rawJson) {
+  try {
+    const parsed = JSON.parse(rawJson || '[]');
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const finite = [];
+      let catchAllPercent = '100';
+      parsed.forEach((item, idx) => {
+        if (item?.max_overdue_minutes == null) {
+          catchAllPercent = String(item?.surcharge_percent ?? 100);
+        } else {
+          finite.push({
+            id: `late-${idx}-${item.max_overdue_minutes}`,
+            minutes: String(item.max_overdue_minutes),
+            percent: String(item?.surcharge_percent ?? 0),
+          });
+        }
+      });
+      finite.sort((a, b) => Number(a.minutes) - Number(b.minutes));
+      return { finite, catchAllPercent };
+    }
+  } catch {
+    // Fallback mặc định bên dưới
+  }
+  return {
+    finite: [
+      { id: 'late-30', minutes: '30', percent: '0' },
+      { id: 'late-180', minutes: '180', percent: '30' },
+      { id: 'late-360', minutes: '360', percent: '50' },
+    ],
+    catchAllPercent: '100',
+  };
+}
+
+function validateLateCheckoutTiersClient(finiteTiers, catchAllPercentStr) {
+  if (finiteTiers.length + 1 > 10) {
+    return { error: 'Biểu phụ thu trả phòng muộn chỉ hỗ trợ tối đa 10 mốc.', normalized: [] };
+  }
+
+  const parsedFinite = [];
+  const seenMinutes = new Set();
+
+  for (let i = 0; i < finiteTiers.length; i += 1) {
+    const rawMin = String(finiteTiers[i].minutes ?? '').trim();
+    const rawPct = String(finiteTiers[i].percent ?? '').trim();
+    if (rawMin === '' || rawPct === '') {
+      return { error: `Vui lòng điền đầy đủ số phút trễ và % phụ thu ở mốc ${i + 1}.`, normalized: [] };
+    }
+    const minutes = Number(rawMin);
+    const percent = Number(rawPct);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+      return { error: `Số phút trễ ở mốc ${i + 1} phải là số nguyên từ 1 đến 1.440 phút (24 giờ).`, normalized: [] };
+    }
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+      return { error: `Tỷ lệ phụ thu ở mốc ${i + 1} phải là số nguyên từ 0% đến 100%.`, normalized: [] };
+    }
+    if (seenMinutes.has(minutes)) {
+      return { error: `Ngưỡng trễ ${minutes} phút đang bị trùng lặp.`, normalized: [] };
+    }
+    seenMinutes.add(minutes);
+    parsedFinite.push({ max_overdue_minutes: minutes, surcharge_percent: percent });
+  }
+
+  const rawCatchAll = String(catchAllPercentStr ?? '').trim();
+  if (rawCatchAll === '') {
+    return { error: 'Vui lòng nhập tỷ lệ phụ thu cho mốc vượt ngưỡng cao nhất.', normalized: [] };
+  }
+  const catchAllPercent = Number(rawCatchAll);
+  if (!Number.isInteger(catchAllPercent) || catchAllPercent < 0 || catchAllPercent > 100) {
+    return { error: 'Tỷ lệ phụ thu cho mốc vượt ngưỡng cao nhất phải là số nguyên từ 0% đến 100%.', normalized: [] };
+  }
+
+  parsedFinite.sort((a, b) => a.max_overdue_minutes - b.max_overdue_minutes);
+  const ordered = [
+    ...parsedFinite,
+    { max_overdue_minutes: null, surcharge_percent: catchAllPercent },
+  ];
+
+  for (let i = 1; i < ordered.length; i += 1) {
+    if (ordered[i].surcharge_percent < ordered[i - 1].surcharge_percent) {
+      return {
+        error: `Tỷ lệ phụ thu không hợp lý: mốc trễ lâu hơn (${ordered[i].surcharge_percent}%) không được thấp hơn mốc ngắn hơn (${ordered[i - 1].surcharge_percent}%).`,
+        normalized: [],
+      };
+    }
+  }
+
+  return { error: '', normalized: ordered };
+}
+
 function validateRefundTiersClient(tiers) {
   if (!Array.isArray(tiers) || tiers.length === 0) {
     return { error: 'Cần có ít nhất 1 mốc hoàn tiền cọc.', normalized: [] };
@@ -248,6 +337,18 @@ export function PolicyEditModal({ target, allPolicies = [], onClose, onSaved }) 
     mode === 'refund_rules' ? parseInitialRefundTiers(target?.policy?.policyValue) : []
   );
 
+  // State cho chế độ late_checkout_rules
+  const [lateFiniteTiers, setLateFiniteTiers] = useState(() =>
+    mode === 'late_checkout_rules'
+      ? parseInitialLateCheckoutTiers(target?.policy?.policyValue).finite
+      : []
+  );
+  const [lateCatchAllPercent, setLateCatchAllPercent] = useState(() =>
+    mode === 'late_checkout_rules'
+      ? parseInitialLateCheckoutTiers(target?.policy?.policyValue).catchAllPercent
+      : '100'
+  );
+
   // Đóng bằng phím Escape khi không đang gửi request
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -285,6 +386,10 @@ export function PolicyEditModal({ target, allPolicies = [], onClose, onSaved }) 
 
   // Xem trước Live Timeline cho refund_rules
   const refundValidation = mode === 'refund_rules' ? validateRefundTiersClient(refundTiers) : null;
+  const lateCheckoutValidation =
+    mode === 'late_checkout_rules'
+      ? validateLateCheckoutTiersClient(lateFiniteTiers, lateCatchAllPercent)
+      : null;
 
   const modalTitle =
     mode === 'stay_schedule'
@@ -295,7 +400,9 @@ export function PolicyEditModal({ target, allPolicies = [], onClose, onSaved }) 
           ? 'Chỉnh sửa nội quy lưu trú'
           : mode === 'refund_rules'
             ? 'Chỉnh sửa biểu tỷ lệ hoàn tiền cọc'
-            : `Chỉnh sửa: ${singleSpec?.label || target?.policy?.policyKey || 'Chính sách'}`;
+            : mode === 'late_checkout_rules'
+              ? 'Chỉnh sửa biểu phụ thu trả phòng muộn'
+              : `Chỉnh sửa: ${singleSpec?.label || target?.policy?.policyKey || 'Chính sách'}`;
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -528,6 +635,22 @@ export function PolicyEditModal({ target, allPolicies = [], onClose, onSaved }) 
           policyValue: JSON.stringify(check.normalized),
         });
         onSaved(`Đã cập nhật biểu hoàn tiền cọc (${check.normalized.length} mốc áp dụng).`);
+        return;
+      }
+
+      if (mode === 'late_checkout_rules' && target?.policy) {
+        const check = validateLateCheckoutTiersClient(lateFiniteTiers, lateCatchAllPercent);
+        if (check.error) {
+          setFormError(check.error);
+          return;
+        }
+
+        setSaving(true);
+        await updateDirectorPolicyApi('STAY', 'late_checkout_rules', {
+          valueType: target.policy.valueType || 'JSON',
+          policyValue: JSON.stringify(check.normalized),
+        });
+        onSaved(`Đã cập nhật biểu phụ thu trả phòng muộn (${check.normalized.length} mốc áp dụng).`);
       }
     } catch (err) {
       setFormError(getErrorMessage(err) || 'Không thể lưu thay đổi chính sách.');
@@ -1055,6 +1178,185 @@ export function PolicyEditModal({ target, allPolicies = [], onClose, onSaved }) 
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Chế độ 6: Rule Builder cho STAY.late_checkout_rules */}
+            {mode === 'late_checkout_rules' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[var(--color-muted)]">
+                    Định nghĩa tỷ lệ gợi ý phụ thu (% giá đêm cuối) theo số phút trễ sau hạn trả phòng. Trễ càng lâu thì % phụ thu phải lớn hơn hoặc bằng mốc ngắn hơn.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLateFiniteTiers((prev) => [
+                        ...prev,
+                        { id: `late-${Date.now()}-${prev.length}`, minutes: '', percent: '' },
+                      ])
+                    }
+                    disabled={saving || lateFiniteTiers.length >= 9}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 text-[11px] font-bold text-violet-900 hover:bg-violet-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Thêm ngưỡng trễ</span>
+                  </button>
+                </div>
+
+                <div className="overflow-hidden rounded-xl border border-[var(--color-border)]">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                        <th className="py-2.5 pl-4 pr-3">Ngưỡng trễ tối đa (phút)</th>
+                        <th className="py-2.5 px-3">Phụ thu (% giá đêm cuối)</th>
+                        <th className="py-2.5 pl-3 pr-4 text-right w-14">Xóa</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)]">
+                      {lateFiniteTiers.map((tier, index) => {
+                        const minsNum = Number(tier.minutes);
+                        const humanHint =
+                          Number.isInteger(minsNum) && minsNum > 0
+                            ? formatDurationMinutes(minsNum)
+                            : null;
+                        return (
+                          <tr key={tier.id} className="bg-white">
+                            <td className="py-2 pl-4 pr-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[var(--color-muted)]">≤</span>
+                                <input
+                                  type="number"
+                                  step="1"
+                                  min={1}
+                                  max={1440}
+                                  value={tier.minutes}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    setLateFiniteTiers((prev) =>
+                                      prev.map((item, idx) =>
+                                        idx === index ? { ...item, minutes: nextVal } : item
+                                      )
+                                    );
+                                    if (formError) setFormError('');
+                                  }}
+                                  disabled={saving}
+                                  aria-label={`Ngưỡng số phút trễ mốc ${index + 1}`}
+                                  className="min-h-9 w-24 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 font-mono text-xs font-bold text-[var(--color-ink)] tabular-nums outline-none focus:border-[var(--color-primary)]"
+                                />
+                                <span className="text-[var(--color-muted)]">phút</span>
+                                {humanHint && (
+                                  <span className="rounded bg-[var(--color-surface-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-body)]">
+                                    = {humanHint}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  step="1"
+                                  min={0}
+                                  max={100}
+                                  value={tier.percent}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    setLateFiniteTiers((prev) =>
+                                      prev.map((item, idx) =>
+                                        idx === index ? { ...item, percent: nextVal } : item
+                                      )
+                                    );
+                                    if (formError) setFormError('');
+                                  }}
+                                  disabled={saving}
+                                  aria-label={`Tỷ lệ phụ thu mốc ${index + 1}`}
+                                  className="min-h-9 w-24 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 font-mono text-xs font-bold text-[var(--color-ink)] tabular-nums outline-none focus:border-[var(--color-primary)]"
+                                />
+                                <span className="text-[var(--color-muted)]">%</span>
+                              </div>
+                            </td>
+                            <td className="py-2 pl-3 pr-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLateFiniteTiers((prev) => prev.filter((_, idx) => idx !== index))
+                                }
+                                disabled={saving}
+                                aria-label={`Xóa ngưỡng trễ mốc ${index + 1}`}
+                                className="inline-grid h-8 w-8 place-items-center rounded-lg text-[var(--color-muted)] hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      {/* Mốc cố định vượt ngưỡng cao nhất (max_overdue_minutes = null) */}
+                      <tr className="bg-amber-50/40">
+                        <td className="py-2.5 pl-4 pr-3 font-semibold text-[var(--color-ink)]">
+                          Vượt ngưỡng cao nhất (mặc định cuối)
+                        </td>
+                        <td className="py-2 px-3">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="1"
+                              min={0}
+                              max={100}
+                              value={lateCatchAllPercent}
+                              onChange={(e) => {
+                                setLateCatchAllPercent(e.target.value);
+                                if (formError) setFormError('');
+                              }}
+                              disabled={saving}
+                              aria-label="Tỷ lệ phụ thu khi vượt ngưỡng cao nhất"
+                              className="min-h-9 w-24 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 font-mono text-xs font-bold text-[var(--color-ink)] tabular-nums outline-none focus:border-[var(--color-primary)]"
+                            />
+                            <span className="text-[var(--color-muted)]">%</span>
+                          </div>
+                        </td>
+                        <td className="py-2 pl-3 pr-4 text-right text-[10px] font-semibold text-[var(--color-muted)]">
+                          Bắt buộc
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {lateCheckoutValidation &&
+                  !lateCheckoutValidation.error &&
+                  lateCheckoutValidation.normalized.length > 0 && (
+                    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/50 p-3.5 space-y-2">
+                      <p className="text-[11px] font-semibold text-[var(--color-muted)]">
+                        Xem trước biểu phụ thu sau khi lưu
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {lateCheckoutValidation.normalized.map((item, idx, arr) => {
+                          const rangeText =
+                            item.max_overdue_minutes == null
+                              ? idx === 0
+                                ? 'Quá giờ trả phòng'
+                                : `> ${formatDurationMinutes(arr[idx - 1].max_overdue_minutes)}`
+                              : idx === 0
+                                ? `≤ ${formatDurationMinutes(item.max_overdue_minutes)}`
+                                : `${formatDurationMinutes(arr[idx - 1].max_overdue_minutes)} – ${formatDurationMinutes(item.max_overdue_minutes)}`;
+                          return (
+                            <span
+                              key={item.max_overdue_minutes ?? 'catch-all'}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--color-ink)] tabular-nums"
+                            >
+                              <span>{rangeText}:</span>
+                              <strong className="text-[var(--color-primary)]">
+                                {item.surcharge_percent === 0 ? 'Miễn phí' : `${item.surcharge_percent}%`}
+                              </strong>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
 

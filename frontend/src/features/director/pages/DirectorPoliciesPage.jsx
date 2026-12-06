@@ -137,6 +137,11 @@ const POLICY_KEY_META = {
     formatValue: (val) => `Trước ${val}`,
     emphasis: true,
   },
+  'STAY.late_checkout_rules': {
+    label: 'Biểu gợi ý phụ thu trả phòng muộn',
+    helper: 'Tỷ lệ gợi ý (% giá đêm cuối) theo số phút trễ sau hạn trả phòng; Quản lý có thể miễn/điều chỉnh kèm lý do.',
+    formatValue: (val) => val,
+  },
   'STAY.house_rules': {
     label: 'Nội quy lưu trú',
     formatValue: (val) => val,
@@ -658,6 +663,162 @@ function StayScheduleVisual({ checkInPolicy, checkOutPolicy, showTechnical, onEd
           {showTechnical && checkInPolicy && <TechnicalKeyBadge policy={checkInPolicy} />}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Phân tích JSON STAY.late_checkout_rules để hiển thị bảng bậc phụ thu trả phòng muộn */
+function parseLateCheckoutRulesForDisplay(rawJson) {
+  if (!rawJson || !rawJson.trim()) {
+    return { valid: false, rules: [] };
+  }
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return { valid: false, rules: [] };
+    }
+    const finite = [];
+    let catchAll = null;
+    for (const item of parsed) {
+      const pct = Number(item?.surcharge_percent);
+      if (!Number.isInteger(pct) || pct < 0 || pct > 100) continue;
+      if (item?.max_overdue_minutes == null) {
+        catchAll = { minutes: null, percent: pct };
+      } else {
+        const mins = Number(item.max_overdue_minutes);
+        if (Number.isInteger(mins) && mins > 0) {
+          finite.push({ minutes: mins, percent: pct });
+        }
+      }
+    }
+    finite.sort((a, b) => a.minutes - b.minutes);
+    const ordered = catchAll ? [...finite, catchAll] : finite;
+    if (ordered.length === 0) {
+      return { valid: false, rules: [] };
+    }
+
+    const rules = ordered.map((current, idx) => {
+      let rangeLabel = '';
+      if (current.minutes == null) {
+        rangeLabel =
+          idx === 0
+            ? 'Quá hạn trả phòng'
+            : `Trễ trên ${formatDurationMinutes(ordered[idx - 1].minutes)}`;
+      } else if (idx === 0) {
+        rangeLabel = `Trễ tối đa ${formatDurationMinutes(current.minutes)}`;
+      } else {
+        rangeLabel = `Trễ trên ${formatDurationMinutes(ordered[idx - 1].minutes)} đến ${formatDurationMinutes(current.minutes)}`;
+      }
+      return {
+        minutes: current.minutes,
+        percent: current.percent,
+        rangeLabel,
+      };
+    });
+    return { valid: true, rules };
+  } catch {
+    return { valid: false, rules: [] };
+  }
+}
+
+/** Khối hiển thị Biểu gợi ý phụ thu trả phòng muộn (STAY.late_checkout_rules) */
+function LateCheckoutRulesBlock({ policy, showTechnical, onEdit }) {
+  const [showRawJson, setShowRawJson] = useState(false);
+  const { valid, rules } = parseLateCheckoutRulesForDisplay(policy.policyValue);
+
+  let prettyJson = policy.policyValue || '';
+  try {
+    prettyJson = JSON.stringify(JSON.parse(policy.policyValue), null, 2);
+  } catch {
+    // Giữ nguyên nếu JSON lỗi
+  }
+
+  return (
+    <div className="pt-4 border-t border-[var(--color-border)] space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-[var(--color-ink)]">
+            Biểu gợi ý phụ thu trả phòng muộn
+          </h3>
+          <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+            {policy.description ||
+              'Hệ thống tự tính mức gợi ý theo % giá đêm cuối khi khách trả phòng quá hạn; Quản lý có thể miễn hoặc điều chỉnh kèm lý do.'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {showTechnical && (
+            <button
+              type="button"
+              onClick={() => setShowRawJson((prev) => !prev)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 px-2.5 text-[11px] font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] cursor-pointer"
+            >
+              <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{showRawJson ? 'Ẩn JSON' : 'Xem JSON'}</span>
+            </button>
+          )}
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit({ mode: 'late_checkout_rules', policy })}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-violet-300 bg-violet-50/70 px-3 text-xs font-semibold text-violet-950 transition hover:bg-violet-100/80 cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chỉnh sửa biểu phụ thu</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {valid ? (
+        <div className="overflow-hidden rounded-xl border border-[var(--color-border)]">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                <th className="py-2.5 pl-4 pr-3">Mức thời gian trễ sau hạn trả phòng</th>
+                <th className="py-2.5 pl-3 pr-4 text-right">Mức gợi ý phụ thu</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--color-border)]">
+              {rules.map((rule) => (
+                <tr key={rule.minutes ?? 'catch-all'} className="bg-white">
+                  <td className="py-2.5 pl-4 pr-3 font-medium text-[var(--color-ink)]">
+                    {rule.rangeLabel}
+                  </td>
+                  <td className="py-2.5 pl-3 pr-4 text-right tabular-nums">
+                    <span
+                      className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                        rule.percent === 0
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : rule.percent >= 100
+                            ? 'border-rose-200 bg-rose-50 text-rose-800'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {rule.percent === 0 ? 'Miễn phụ thu (0%)' : `${rule.percent}% giá đêm cuối`}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+          <span>Dữ liệu JSON biểu phụ thu trả phòng muộn hiện tại không hợp lệ.</span>
+        </div>
+      )}
+
+      {showTechnical && showRawJson && (
+        <pre className="overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/70 p-3 font-mono text-[11px] leading-relaxed text-[var(--color-ink)]">
+          {prettyJson}
+        </pre>
+      )}
+
+      {showTechnical && <TechnicalKeyBadge policy={policy} />}
     </div>
   );
 }
@@ -1245,6 +1406,8 @@ export function DirectorPoliciesPage() {
               group === 'STAY' ? items.find((i) => i.policyKey === 'check_in_time') : null;
             const checkOutPolicy =
               group === 'STAY' ? items.find((i) => i.policyKey === 'check_out_deadline') : null;
+            const lateCheckoutRulesPolicy =
+              group === 'STAY' ? items.find((i) => i.policyKey === 'late_checkout_rules') : null;
             const houseRulesPolicy =
               group === 'STAY' ? items.find((i) => i.policyKey === 'house_rules') : null;
             const otherStayItems =
@@ -1253,6 +1416,7 @@ export function DirectorPoliciesPage() {
                     (i) =>
                       i.policyKey !== 'check_in_time' &&
                       i.policyKey !== 'check_out_deadline' &&
+                      i.policyKey !== 'late_checkout_rules' &&
                       i.policyKey !== 'house_rules'
                   )
                 : [];
@@ -1354,6 +1518,14 @@ export function DirectorPoliciesPage() {
                             />
                           ))}
                         </div>
+                      )}
+
+                      {lateCheckoutRulesPolicy && (
+                        <LateCheckoutRulesBlock
+                          policy={lateCheckoutRulesPolicy}
+                          showTechnical={showTechnical}
+                          onEdit={setEditTarget}
+                        />
                       )}
 
                       {houseRulesPolicy && (

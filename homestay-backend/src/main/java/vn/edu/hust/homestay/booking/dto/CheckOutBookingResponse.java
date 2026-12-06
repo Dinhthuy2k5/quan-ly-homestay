@@ -17,7 +17,10 @@ public record CheckOutBookingResponse(
         @Schema(description = "Tổng tiền các dịch vụ thực tế đã sử dụng", example = "200000")
         Long serviceTotalPrice,
 
-        @Schema(description = "Tổng tiền toàn bộ đơn (phòng + dịch vụ USED)", example = "2000000")
+        @Schema(description = "Phụ thu trả phòng muộn đã chốt khi check-out (VND)", example = "0")
+        Long lateCheckoutFee,
+
+        @Schema(description = "Tổng tiền toàn bộ đơn (phòng + dịch vụ USED + phụ thu trả phòng muộn)", example = "2000000")
         Long grandTotalPrice,
 
         @Schema(description = "Tổng tiền đã thu trước thời điểm checkout (DEPOSIT và PAYMENT đã CONFIRMED)", example = "540000")

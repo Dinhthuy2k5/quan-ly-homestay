@@ -42,7 +42,15 @@ public record HomestayPolicyResponse(
     public record StayPolicyDto(
             String checkInTime,
             String checkOutDeadline,
+            List<LateCheckoutRuleDto> lateCheckoutRules,
             List<String> houseRules
+    ) {}
+
+    @Builder
+    public record LateCheckoutRuleDto(
+            Integer maxOverdueMinutes,
+            int surchargePercent,
+            String description
     ) {}
 
     @Builder

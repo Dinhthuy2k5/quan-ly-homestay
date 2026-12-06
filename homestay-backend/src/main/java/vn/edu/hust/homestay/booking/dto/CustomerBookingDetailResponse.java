@@ -25,6 +25,7 @@ public record CustomerBookingDetailResponse(
         Short guestCount,
         String note,
         Long roomTotalPrice,
+        Long lateCheckoutFee,
         Long depositAmount,
         Long paidAmount,
         Long outstandingAmount,
@@ -41,8 +42,15 @@ public record CustomerBookingDetailResponse(
             String finalPaymentTiming,
             String checkInTime,
             String checkOutDeadline,
+            List<LateCheckoutRuleSummary> lateCheckoutRules,
             List<String> houseRules,
             List<RefundRuleSummary> refundRules
+    ) {}
+
+    public record LateCheckoutRuleSummary(
+            Integer maxOverdueMinutes,
+            Integer surchargePercent,
+            String description
     ) {}
 
     public record RefundRuleSummary(

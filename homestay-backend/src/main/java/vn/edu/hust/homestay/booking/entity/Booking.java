@@ -64,6 +64,9 @@ public class Booking {
     @Column(name = "room_total_price", nullable = false)
     private Long roomTotalPrice;
 
+    @Column(name = "late_checkout_fee", nullable = false)
+    private Long lateCheckoutFee = 0L;
+
     @Column(name = "deposit_amount", nullable = false)
     private Long depositAmount;
 
@@ -116,6 +119,7 @@ public class Booking {
         Instant now = Instant.now();
         if (createdAt == null) createdAt = now;
         updatedAt = now;
+        if (lateCheckoutFee == null) lateCheckoutFee = 0L;
         if (version == null) version = 0;
     }
 

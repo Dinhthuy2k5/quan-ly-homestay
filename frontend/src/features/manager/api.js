@@ -361,18 +361,25 @@ export async function checkInManagerBookingApi(bookingId, { actualGuestCount, no
 }
 
 /**
- * API-MGR-STAY-02: Ghi nhận khách check-out (trả phòng) và quyết toán tài chính.
+ * API-MGR-STAY-02: Ghi nhận khách check-out (trả phòng), phụ thu trả phòng muộn (nếu có) và quyết toán tài chính.
  * Chỉ áp dụng cho đơn ở trạng thái CHECKED_IN thuộc homestay do Manager phụ trách.
  */
 export async function checkOutManagerBookingApi(bookingId, {
   usedBookingServiceIds = [],
   unusedBookingServiceIds = [],
+  lateCheckoutFee = null,
+  lateCheckoutReason = null,
   payment = null,
   note = null,
 } = {}) {
   const payload = {
     usedBookingServiceIds: (usedBookingServiceIds || []).map(Number),
     unusedBookingServiceIds: (unusedBookingServiceIds || []).map(Number),
+    lateCheckoutFee:
+      lateCheckoutFee !== null && lateCheckoutFee !== undefined && lateCheckoutFee !== ''
+        ? Number(lateCheckoutFee)
+        : null,
+    lateCheckoutReason: lateCheckoutReason?.trim() || null,
     payment: payment
       ? {
           amount: Number(payment.amount),
@@ -384,6 +391,28 @@ export async function checkOutManagerBookingApi(bookingId, {
     note: note?.trim() || null,
   };
   const res = await apiClient.post(`/manager/bookings/${bookingId}/check-out`, payload);
+  return res.data?.data || null;
+}
+
+/**
+ * API-MGR-STAY-03 (Preview): Xem trước tình trạng phòng trống và chi phí phát sinh khi gia hạn lưu trú.
+ */
+export async function previewManagerExtendStayApi(bookingId, newCheckOutDate, { signal } = {}) {
+  const res = await apiClient.get(`/manager/bookings/${bookingId}/extend-preview`, {
+    params: { newCheckOutDate },
+    signal,
+  });
+  return res.data?.data || null;
+}
+
+/**
+ * API-MGR-STAY-03 (Confirm): Xác nhận gia hạn lưu trú cho đơn đang CHECKED_IN.
+ */
+export async function extendManagerStayApi(bookingId, { newCheckOutDate, note = null } = {}) {
+  const res = await apiClient.post(`/manager/bookings/${bookingId}/extend`, {
+    newCheckOutDate,
+    note: note?.trim() || null,
+  });
   return res.data?.data || null;
 }
 

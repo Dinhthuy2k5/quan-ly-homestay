@@ -505,7 +505,8 @@ public class CustomerBookingService {
         long paidAmount = paymentRepository.sumConfirmedAmounts(
                 booking.getId(), List.of(Payment.PaymentType.DEPOSIT, Payment.PaymentType.PAYMENT),
                 Payment.PaymentStatus.CONFIRMED);
-        long outstandingAmount = Math.max(0L, booking.getRoomTotalPrice() - paidAmount);
+        long lateCheckoutFee = booking.getLateCheckoutFee() != null ? booking.getLateCheckoutFee() : 0L;
+        long outstandingAmount = Math.max(0L, booking.getRoomTotalPrice() + lateCheckoutFee - paidAmount);
 
         OffsetDateTime holdExpiresAt = booking.getHoldExpiresAt() == null ? null :
                 booking.getHoldExpiresAt().atOffset(ZoneOffset.UTC)
@@ -551,6 +552,7 @@ public class CustomerBookingService {
                 booking.getGuestCount(),
                 booking.getNote(),
                 booking.getRoomTotalPrice(),
+                lateCheckoutFee,
                 booking.getDepositAmount(),
                 paidAmount,
                 outstandingAmount,
@@ -620,6 +622,29 @@ public class CustomerBookingService {
                 ? homestayPolicy.stayPolicy().checkOutDeadline()
                 : "08:00";
 
+        // 5b. lateCheckoutRules (ưu tiên snapshot tại thời điểm tạo đơn, fallback chính sách hiện hành)
+        List<HomestayPolicyResponse.LateCheckoutRuleDto> rawLateRules = null;
+        if (snapshot != null && snapshot.hasNonNull("lateCheckoutRules")) {
+            com.fasterxml.jackson.databind.JsonNode lateRulesNode = snapshot.get("lateCheckoutRules");
+            String lateRulesJson = lateRulesNode.isTextual() ? lateRulesNode.asText() : lateRulesNode.toString();
+            rawLateRules = homestayPolicyService.parseLateCheckoutRules(lateRulesJson);
+        }
+        if (rawLateRules == null || rawLateRules.isEmpty()) {
+            if (homestayPolicy != null && homestayPolicy.stayPolicy() != null) {
+                rawLateRules = homestayPolicy.stayPolicy().lateCheckoutRules();
+            }
+        }
+        if (rawLateRules == null) {
+            rawLateRules = List.of();
+        }
+        List<CustomerBookingDetailResponse.LateCheckoutRuleSummary> lateCheckoutRules = rawLateRules.stream()
+                .map(r -> new CustomerBookingDetailResponse.LateCheckoutRuleSummary(
+                        r.maxOverdueMinutes(),
+                        r.surchargePercent(),
+                        r.description()
+                ))
+                .toList();
+
         // 6. houseRules
         List<String> houseRules = (homestayPolicy != null && homestayPolicy.stayPolicy() != null && homestayPolicy.stayPolicy().houseRules() != null)
                 ? homestayPolicy.stayPolicy().houseRules()
@@ -655,6 +680,7 @@ public class CustomerBookingService {
                 finalPaymentTiming,
                 checkInTime,
                 checkOutDeadline,
+                lateCheckoutRules,
                 houseRules,
                 refundRules
         );
@@ -1037,14 +1063,17 @@ public class CustomerBookingService {
         int maxAdvanceDays = requiredPolicyInt("BOOKING", "max_advance_days");
         int depositPercent = requiredPolicyInt("PAYMENT", "deposit_percent");
         int holdHours = requiredPolicyInt("PAYMENT", "hold_hours");
-        // Chụp snapshot quy tắc hủy hiện tại mà không kiểm tra lại ở luồng đặt phòng.
+        // Chụp snapshot quy tắc hủy và phụ thu trả muộn hiện tại mà không kiểm tra lại ở luồng đặt phòng.
         String refundRules = policySettingRepository.findByPolicyGroupAndPolicyKey("CANCELLATION", "refund_rules")
+                .map(PolicySetting::getPolicyValue)
+                .orElse(null);
+        String lateCheckoutRules = policySettingRepository.findByPolicyGroupAndPolicyKey("STAY", "late_checkout_rules")
                 .map(PolicySetting::getPolicyValue)
                 .orElse(null);
         if (nights < minNights || nights > maxNights || advanceDays > maxAdvanceDays) {
             throw BusinessException.badRequest("BOOKING_POLICY_VIOLATION", "Thời gian lưu trú không đáp ứng chính sách đặt phòng");
         }
-        return new BookingPolicy(minNights, maxNights, maxAdvanceDays, depositPercent, holdHours, refundRules);
+        return new BookingPolicy(minNights, maxNights, maxAdvanceDays, depositPercent, holdHours, refundRules, lateCheckoutRules);
     }
 
     private int requiredPolicyInt(String policyGroup, String policyKey) {
@@ -1145,6 +1174,13 @@ public class CustomerBookingService {
                     snapshot.put("refundRules", policy.refundRules());
                 }
             }
+            if (policy.lateCheckoutRules() != null) {
+                try {
+                    snapshot.set("lateCheckoutRules", objectMapper.readTree(policy.lateCheckoutRules()));
+                } catch (JsonProcessingException invalidJson) {
+                    snapshot.put("lateCheckoutRules", policy.lateCheckoutRules());
+                }
+            }
             return objectMapper.writeValueAsString(snapshot);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Unable to serialize booking policy snapshot", exception);
@@ -1186,5 +1222,5 @@ public class CustomerBookingService {
     }
 
     private record BookingPolicy(int minNights, int maxNights, int maxAdvanceDays,
-                                 int depositPercent, int holdHours, String refundRules) {}
+                                 int depositPercent, int holdHours, String refundRules, String lateCheckoutRules) {}
 }

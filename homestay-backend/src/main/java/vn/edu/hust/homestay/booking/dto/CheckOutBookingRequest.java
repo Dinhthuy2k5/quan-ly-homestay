@@ -27,7 +27,14 @@ public record CheckOutBookingRequest(
 
         @Size(max = CHECK_OUT_NOTE_MAX_LENGTH, message = "Ghi chú check-out tối đa " + CHECK_OUT_NOTE_MAX_LENGTH + " ký tự")
         @Schema(description = "Ghi chú khi trả phòng", example = "Khách đã bàn giao phòng đầy đủ")
-        String note
+        String note,
+
+        @Schema(description = "Phụ thu trả phòng muộn (VND, >= 0). Chỉ cho phép > 0 khi đã quá hạn trả phòng", example = "300000")
+        Long lateCheckoutFee,
+
+        @Size(max = 255, message = "Lý do miễn/điều chỉnh phụ thu trả phòng muộn tối đa 255 ký tự")
+        @Schema(description = "Lý do khi miễn hoặc điều chỉnh mức phụ thu trả phòng muộn khác mức gợi ý", example = "Khách quen, miễn phụ thu")
+        String lateCheckoutReason
 ) {
     public record PaymentRequest(
             @Min(value = PAYMENT_AMOUNT_MIN, message = "Số tiền thanh toán phải lớn hơn 0")

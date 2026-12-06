@@ -138,6 +138,8 @@ class DirectorPolicyTests {
         // Kiểm tra thứ tự các cặp khóa cốt lõi trong nhóm
         assertTrue(keysInOrder.indexOf("BOOKING.min_nights") < keysInOrder.indexOf("BOOKING.max_nights"));
         assertTrue(keysInOrder.indexOf("STAY.check_in_time") < keysInOrder.indexOf("STAY.check_out_deadline"));
+        assertTrue(keysInOrder.indexOf("STAY.check_out_deadline") < keysInOrder.indexOf("STAY.late_checkout_rules"));
+        assertTrue(keysInOrder.indexOf("STAY.late_checkout_rules") < keysInOrder.indexOf("STAY.house_rules"));
         assertTrue(keysInOrder.indexOf("CANCELLATION.refund_rules") >= 0
                 && keysInOrder.indexOf("CANCELLATION.refund_rules") < keysInOrder.indexOf("CANCELLATION.refund_processing_days"));
 
@@ -346,6 +348,73 @@ class DirectorPolicyTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 { "policyValue": "not-json" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+    }
+
+    @Test
+    @DisplayName("API-DIR-POL-02: chuẩn hóa JSON STAY.late_checkout_rules tăng dần (null ở cuối) và chặn thiếu mốc cuối, trùng phút, không đơn điệu")
+    void validatesAndNormalizesStayLateCheckoutRules() throws Exception {
+        // 1. Gửi mảng lộn xộn thứ tự → lưu chuẩn hóa tăng dần (30 -> 180 -> 360 -> null) và HomestayPolicyService đọc ngay
+        mockMvc.perform(put("/api/v1/director/policies/STAY/late_checkout_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "valueType": "JSON",
+                                  "policyValue": "[{\\"max_overdue_minutes\\":null,\\"surcharge_percent\\":100},{\\"max_overdue_minutes\\":240,\\"surcharge_percent\\":50},{\\"max_overdue_minutes\\":30,\\"surcharge_percent\\":0},{\\"max_overdue_minutes\\":120,\\"surcharge_percent\\":25}]"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyValue",
+                        is("[{\"max_overdue_minutes\":30,\"surcharge_percent\":0},{\"max_overdue_minutes\":120,\"surcharge_percent\":25},{\"max_overdue_minutes\":240,\"surcharge_percent\":50},{\"max_overdue_minutes\":null,\"surcharge_percent\":100}]")));
+
+        var stayPolicy = homestayPolicyService.getHomestayPolicies(homestay.getId()).stayPolicy();
+        assertEquals(4, stayPolicy.lateCheckoutRules().size());
+        assertEquals(25, stayPolicy.lateCheckoutRules().get(1).surchargePercent());
+        String savedJson = policySettingRepository.findByPolicyGroupAndPolicyKey("STAY", "late_checkout_rules")
+                .orElseThrow().getPolicyValue();
+        assertEquals(0, homestayPolicyService.resolveSuggestedLateCheckoutPercent(savedJson, 20));
+        assertEquals(25, homestayPolicyService.resolveSuggestedLateCheckoutPercent(savedJson, 120));
+        assertEquals(100, homestayPolicyService.resolveSuggestedLateCheckoutPercent(savedJson, 300));
+
+        // 2. Thiếu mốc cuối max_overdue_minutes = null → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/STAY/late_checkout_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"max_overdue_minutes\\":30,\\"surcharge_percent\\":0},{\\"max_overdue_minutes\\":180,\\"surcharge_percent\\":30}]" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 3. Không đơn điệu tăng (muộn 3h tính 60% nhưng muộn 6h chỉ tính 40%) → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/STAY/late_checkout_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"max_overdue_minutes\\":180,\\"surcharge_percent\\":60},{\\"max_overdue_minutes\\":360,\\"surcharge_percent\\":40},{\\"max_overdue_minutes\\":null,\\"surcharge_percent\\":100}]" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 4. Trùng mốc phút → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/STAY/late_checkout_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"max_overdue_minutes\\":180,\\"surcharge_percent\\":30},{\\"max_overdue_minutes\\":180,\\"surcharge_percent\\":50},{\\"max_overdue_minutes\\":null,\\"surcharge_percent\\":100}]" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));
+
+        // 5. Ngoài miền (phút = 0 hoặc phần trăm > 100) → 400 INVALID_POLICY_VALUE
+        mockMvc.perform(put("/api/v1/director/policies/STAY/late_checkout_rules")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "policyValue": "[{\\"max_overdue_minutes\\":0,\\"surcharge_percent\\":0},{\\"max_overdue_minutes\\":null,\\"surcharge_percent\\":100}]" }
                                 """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error.code", is("INVALID_POLICY_VALUE")));

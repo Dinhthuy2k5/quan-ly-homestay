@@ -225,7 +225,8 @@ CREATE TABLE bookings (
   check_out_date    DATE NOT NULL,
   guest_count       SMALLINT NOT NULL,
   status            ENUM('PENDING_DEPOSIT','PENDING_APPROVAL','CONFIRMED','CHECKED_IN','CHECKED_OUT','CANCELLED','EXPIRED') NOT NULL,
-  room_total_price  BIGINT NOT NULL,                -- tổng giá phòng đã chốt, bằng SUM(booking_room_nights.nightly_price) lúc tạo đơn
+  room_total_price  BIGINT NOT NULL,                -- tổng giá phòng đã chốt, bằng SUM(booking_room_nights.nightly_price)
+  late_checkout_fee BIGINT NOT NULL DEFAULT 0,      -- phụ thu trả phòng muộn chốt khi check-out (VND, >= 0)
   deposit_amount    BIGINT NOT NULL,                -- cọc đã chốt theo policy tại thời điểm tạo booking
   hold_expires_at   DATETIME NOT NULL,              -- hạn giữ tạm khi chờ khách nộp cọc
   policy_snapshot   JSON NULL,
@@ -256,7 +257,7 @@ CREATE TABLE bookings (
   CONSTRAINT fk_bookings_approvedby FOREIGN KEY (approved_by) REFERENCES users(id),
   CONSTRAINT ck_bookings_dates CHECK (check_out_date > check_in_date),
   CONSTRAINT ck_bookings_guests CHECK (guest_count > 0),
-  CONSTRAINT ck_bookings_money CHECK (room_total_price > 0 AND deposit_amount > 0 AND deposit_amount <= room_total_price),
+  CONSTRAINT ck_bookings_money CHECK (room_total_price > 0 AND late_checkout_fee >= 0 AND deposit_amount > 0 AND deposit_amount <= room_total_price),
   CONSTRAINT ck_bookings_approval_pair CHECK (
        approved_by IS NULL OR approved_at IS NOT NULL),
   CONSTRAINT ck_bookings_confirmed_approval CHECK (
@@ -524,13 +525,14 @@ CREATE TABLE password_reset_tokens (
 CREATE VIEW v_booking_balance AS
 SELECT b.id AS booking_id, b.homestay_id, b.code, b.status,
        b.room_total_price,
+       b.late_checkout_fee,
        COALESCE(s.service_total, 0) AS service_total_price,
        CASE WHEN b.status IN ('CANCELLED','EXPIRED') THEN NULL
-            ELSE b.room_total_price + COALESCE(s.service_total, 0) END AS grand_total_price,
+            ELSE b.room_total_price + b.late_checkout_fee + COALESCE(s.service_total, 0) END AS grand_total_price,
        COALESCE(p.paid_in, 0)   AS paid_amount,
        COALESCE(p.refunded, 0)  AS refunded_amount,
        CASE WHEN b.status IN ('CANCELLED','EXPIRED') THEN NULL
-            ELSE b.room_total_price + COALESCE(s.service_total, 0)
+            ELSE b.room_total_price + b.late_checkout_fee + COALESCE(s.service_total, 0)
                  - (COALESCE(p.paid_in, 0) - COALESCE(p.refunded, 0)) END AS outstanding_amount,
        CASE WHEN b.status = 'CANCELLED'
             THEN COALESCE(b.refund_amount, 0) - COALESCE(p.refunded, 0) END AS refund_pending_amount
@@ -597,6 +599,7 @@ INSERT INTO policy_settings (policy_group, policy_key, value_type, policy_value,
  ('PAYMENT','final_payment_timing', 'TEXT', 'Thanh toán nốt khi trả phòng', 'Thời điểm thanh toán khoản tiền phòng còn lại'),
  ('STAY','check_in_time', 'TIME', '11:00', 'Khách được nhận phòng từ 11:00 trở đi'),
  ('STAY','check_out_deadline', 'TIME', '08:00', 'Khách phải trả phòng không muộn hơn 08:00; mốc 08:00 được tính là hợp lệ'),
+ ('STAY','late_checkout_rules', 'JSON', '[{"max_overdue_minutes":30,"surcharge_percent":0},{"max_overdue_minutes":180,"surcharge_percent":30},{"max_overdue_minutes":360,"surcharge_percent":50},{"max_overdue_minutes":null,"surcharge_percent":100}]', 'Biểu gợi ý phụ thu trả phòng muộn (% giá đêm cuối) theo số phút trễ sau hạn trả phòng'),
  ('STAY','house_rules', 'TEXT', '', 'Nội quy lưu trú'),
  ('CANCELLATION','refund_rules', 'JSON', '[{"days_before_checkin":7,"refund_percent":100},{"days_before_checkin":3,"refund_percent":50},{"days_before_checkin":0,"refund_percent":0}]', 'Các mốc ngày trước check-in và tỷ lệ hoàn tiền; chọn mốc lớn nhất không vượt quá số ngày còn lại'),
  ('CANCELLATION','refund_processing_days', 'INT', '3', 'Thời hạn xử lý hoàn tiền cọc cho khách sau khi xác nhận hủy đơn (ngày làm việc)');

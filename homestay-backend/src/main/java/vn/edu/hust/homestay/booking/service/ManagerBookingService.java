@@ -1,6 +1,7 @@
 package vn.edu.hust.homestay.booking.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
@@ -35,6 +36,10 @@ import vn.edu.hust.homestay.booking.dto.CheckOutBookingRequest;
 import vn.edu.hust.homestay.booking.dto.CheckOutBookingResponse;
 import vn.edu.hust.homestay.booking.dto.BookingBalanceResponse;
 import vn.edu.hust.homestay.booking.dto.CustomerDepositProof;
+import vn.edu.hust.homestay.booking.dto.ExtendStayPreviewResponse;
+import vn.edu.hust.homestay.booking.dto.ExtendStayPreviewResponse.ExtendedNightItem;
+import vn.edu.hust.homestay.booking.dto.ExtendStayRequest;
+import vn.edu.hust.homestay.booking.dto.ExtendStayResponse;
 import vn.edu.hust.homestay.booking.entity.Booking;
 import vn.edu.hust.homestay.booking.entity.Booking.BookingStatus;
 import vn.edu.hust.homestay.booking.entity.BookingRoom;
@@ -50,6 +55,7 @@ import vn.edu.hust.homestay.media.entity.Media;
 import vn.edu.hust.homestay.media.repository.MediaRepository;
 import vn.edu.hust.homestay.policy.entity.PolicySetting;
 import vn.edu.hust.homestay.policy.repository.PolicySettingRepository;
+import vn.edu.hust.homestay.policy.service.HomestayPolicyService;
 import vn.edu.hust.homestay.payment.entity.Payment;
 import vn.edu.hust.homestay.payment.repository.PaymentRepository;
 import vn.edu.hust.homestay.pricing.entity.PriceRule;
@@ -127,6 +133,7 @@ public class ManagerBookingService {
     private final CustomerBookingServiceService bookingServiceOperations;
     private final BookingServiceRepository bookingServiceRepository;
     private final ServiceRepository serviceRepository;
+    private final HomestayPolicyService homestayPolicyService;
     private final Path privateUploadRoot;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -146,6 +153,7 @@ public class ManagerBookingService {
             CustomerBookingServiceService bookingServiceOperations,
             BookingServiceRepository bookingServiceRepository,
             ServiceRepository serviceRepository,
+            HomestayPolicyService homestayPolicyService,
             @Value("${app.storage.private-upload-dir:storage/private}") String privateUploadDir
     ) {
         this.bookingRepository = bookingRepository;
@@ -163,6 +171,7 @@ public class ManagerBookingService {
         this.bookingServiceOperations = bookingServiceOperations;
         this.bookingServiceRepository = bookingServiceRepository;
         this.serviceRepository = serviceRepository;
+        this.homestayPolicyService = homestayPolicyService;
         this.privateUploadRoot = Paths.get(privateUploadDir).toAbsolutePath().normalize();
     }
 
@@ -557,7 +566,8 @@ public class ManagerBookingService {
         long paidAmount = paymentRepository.sumConfirmedAmounts(
                 booking.getId(), List.of(Payment.PaymentType.DEPOSIT, Payment.PaymentType.PAYMENT),
                 Payment.PaymentStatus.CONFIRMED);
-        long outstandingAmount = Math.max(0L, booking.getRoomTotalPrice() - paidAmount);
+        long lateCheckoutFee = booking.getLateCheckoutFee() != null ? booking.getLateCheckoutFee() : 0L;
+        long outstandingAmount = Math.max(0L, booking.getRoomTotalPrice() + lateCheckoutFee - paidAmount);
         OffsetDateTime holdExpiresAt = booking.getHoldExpiresAt() == null ? null :
                 booking.getHoldExpiresAt().atOffset(ZoneOffset.UTC)
                         .atZoneSameInstant(BUSINESS_TIME_ZONE).toOffsetDateTime();
@@ -581,6 +591,7 @@ public class ManagerBookingService {
                 booking.getGuestCount(),
                 booking.getNote(),
                 booking.getRoomTotalPrice(),
+                lateCheckoutFee,
                 booking.getDepositAmount(),
                 paidAmount,
                 outstandingAmount,
@@ -1276,15 +1287,18 @@ public class ManagerBookingService {
         int maxAdvanceDays = requiredPolicyInt("BOOKING", "max_advance_days");
         int depositPercent = requiredPolicyInt("PAYMENT", "deposit_percent");
         int holdHours = requiredPolicyInt("PAYMENT", "hold_hours");
-        // Chụp snapshot quy tắc hoàn cọc tại thời điểm tạo đơn đặt hộ để đổi chính sách sau này không hồi tố đơn cũ
+        // Chụp snapshot quy tắc hoàn cọc và phụ thu trả phòng muộn tại thời điểm tạo đơn đặt hộ
         String refundRules = policySettingRepository.findByPolicyGroupAndPolicyKey("CANCELLATION", "refund_rules")
+                .map(PolicySetting::getPolicyValue)
+                .orElse(null);
+        String lateCheckoutRules = policySettingRepository.findByPolicyGroupAndPolicyKey("STAY", "late_checkout_rules")
                 .map(PolicySetting::getPolicyValue)
                 .orElse(null);
 
         if (nights < minNights || nights > maxNights || advanceDays > maxAdvanceDays) {
             throw BusinessException.badRequest("BOOKING_POLICY_VIOLATION", "Thời gian lưu trú không đáp ứng chính sách đặt phòng");
         }
-        return new BookingPolicy(minNights, maxNights, maxAdvanceDays, depositPercent, holdHours, refundRules);
+        return new BookingPolicy(minNights, maxNights, maxAdvanceDays, depositPercent, holdHours, refundRules, lateCheckoutRules);
     }
 
     private int requiredPolicyInt(String policyGroup, String policyKey) {
@@ -1377,6 +1391,13 @@ public class ManagerBookingService {
                     snapshot.set("refundRules", objectMapper.readTree(policy.refundRules()));
                 } catch (JsonProcessingException invalidJson) {
                     snapshot.put("refundRules", policy.refundRules());
+                }
+            }
+            if (policy.lateCheckoutRules() != null) {
+                try {
+                    snapshot.set("lateCheckoutRules", objectMapper.readTree(policy.lateCheckoutRules()));
+                } catch (JsonProcessingException invalidJson) {
+                    snapshot.put("lateCheckoutRules", policy.lateCheckoutRules());
                 }
             }
             return objectMapper.writeValueAsString(snapshot);
@@ -1488,18 +1509,42 @@ public class ManagerBookingService {
 
         LocalDateTime now = LocalDateTime.now(clock);
         LocalTime checkInTime = getStayCheckInTime();
-        LocalTime checkOutDeadline = getStayCheckOutDeadline();
-
         LocalDateTime checkInStart = LocalDateTime.of(booking.getCheckInDate(), checkInTime);
-        LocalDateTime checkOutDeadlineDateTime = LocalDateTime.of(booking.getCheckOutDate(), checkOutDeadline);
 
         if (now.isBefore(checkInStart)) {
             throw BusinessException.conflict("CHECKOUT_NOT_ALLOWED",
                     "Chưa đến thời điểm nhận phòng (từ " + checkInTime + " ngày " + booking.getCheckInDate() + "). Không thể thực hiện check-out");
         }
-        // Chuẩn PMS thực tế: không chặn cứng thao tác check-out khi đã quá hạn trả phòng (check_out_deadline)
-        // để tránh khóa chết đơn ở trạng thái CHECKED_IN; thay vào đó ghi nhận dấu vết trả phòng muộn vào ghi chú.
-        boolean isLateCheckOut = now.isAfter(checkOutDeadlineDateTime);
+
+        // Đánh giá trả phòng muộn và mức phụ thu gợi ý theo chính sách STAY.late_checkout_rules
+        LateCheckoutEvaluation lateEval = evaluateLateCheckout(booking, now);
+        boolean isLateCheckOut = lateEval.isLateCheckOut();
+        LocalTime checkOutDeadline = lateEval.checkOutDeadline();
+
+        long requestedLateFee = (request != null && request.lateCheckoutFee() != null)
+                ? request.lateCheckoutFee() : 0L;
+        String lateCheckoutReason = (request != null && request.lateCheckoutReason() != null)
+                ? request.lateCheckoutReason().trim() : "";
+
+        if (requestedLateFee < 0L) {
+            throw BusinessException.badRequest("INVALID_LATE_CHECKOUT_FEE",
+                    "Phụ thu trả phòng muộn không được nhỏ hơn 0");
+        }
+        if (!isLateCheckOut && requestedLateFee > 0L) {
+            throw BusinessException.badRequest("INVALID_LATE_CHECKOUT_FEE",
+                    "Không thể áp dụng phụ thu trả phòng muộn khi khách trả phòng đúng hạn");
+        }
+        if (isLateCheckOut && lateEval.suggestedFee() > 0L && requestedLateFee != lateEval.suggestedFee()) {
+            if (lateCheckoutReason.isEmpty()) {
+                throw BusinessException.badRequest("LATE_CHECKOUT_REASON_REQUIRED",
+                        "Vui lòng nhập lý do khi miễn hoặc điều chỉnh phụ thu trả phòng muộn khác mức gợi ý ("
+                                + lateEval.suggestedFee() + " VND)");
+            }
+            if (lateCheckoutReason.length() > 255) {
+                throw BusinessException.badRequest("VALIDATION_ERROR",
+                        "Lý do miễn/điều chỉnh phụ thu tối đa 255 ký tự");
+            }
+        }
 
         // 1. Phân loại các dòng booking_services REGISTERED
         List<BookingService> bookingServices = bookingServiceRepository.findByBookingIdOrderByIdAsc(booking.getId());
@@ -1551,14 +1596,14 @@ public class ManagerBookingService {
         }
         bookingServiceRepository.flush();
 
-        // 2. Tính toán tài chính (Không tính REFUND vì booking đã CHECKED_IN không thuộc luồng hủy/hoàn cọc)
+        // 2. Tính toán tài chính (phòng + dịch vụ USED + phụ thu trả phòng muộn)
         long roomTotalPrice = booking.getRoomTotalPrice();
         List<BookingService> allServicesAfterUpdate = bookingServiceRepository.findByBookingIdOrderByIdAsc(booking.getId());
         long serviceTotalPrice = allServicesAfterUpdate.stream()
                 .filter(s -> s.getStatus() == BookingService.BookingServiceStatus.USED)
                 .mapToLong(s -> (long) s.getUnitPrice() * s.getQuantity())
                 .sum();
-        long grandTotalPrice = roomTotalPrice + serviceTotalPrice;
+        long grandTotalPrice = Math.addExact(Math.addExact(roomTotalPrice, serviceTotalPrice), requestedLateFee);
 
         long paidBeforeCheckout = paymentRepository.sumConfirmedAmounts(
                 booking.getId(),
@@ -1624,12 +1669,26 @@ public class ManagerBookingService {
 
         long totalCollected = paidBeforeCheckout + collectedAtCheckout;
 
-        // 4. Cập nhật booking sang CHECKED_OUT và ghi chú quyết toán / trả phòng muộn (nếu có)
+        // 4. Cập nhật booking sang CHECKED_OUT, lưu late_checkout_fee và ghi chú quyết toán / trả phòng muộn
         booking.setStatus(BookingStatus.CHECKED_OUT);
+        booking.setLateCheckoutFee(requestedLateFee);
         List<String> checkOutNotes = new ArrayList<>();
         if (isLateCheckOut) {
-            String actualTimeLabel = now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy"));
-            checkOutNotes.add("Trả phòng muộn (" + actualTimeLabel + ", hạn " + checkOutDeadline + " " + booking.getCheckOutDate() + ")");
+            String actualTimeLabel = now.format(DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy"));
+            StringBuilder lateNote = new StringBuilder("Trả phòng muộn (")
+                    .append(actualTimeLabel)
+                    .append(", hạn ")
+                    .append(checkOutDeadline)
+                    .append(" ")
+                    .append(booking.getCheckOutDate())
+                    .append(", phụ thu ")
+                    .append(requestedLateFee)
+                    .append(" VND");
+            if (!lateCheckoutReason.isEmpty()) {
+                lateNote.append(" - Lý do: ").append(lateCheckoutReason);
+            }
+            lateNote.append(")");
+            checkOutNotes.add(lateNote.toString());
         }
         if (request != null && request.note() != null && !request.note().isBlank()) {
             checkOutNotes.add("Check-out: " + request.note().trim());
@@ -1649,6 +1708,7 @@ public class ManagerBookingService {
                 saved.getStatus(),
                 roomTotalPrice,
                 serviceTotalPrice,
+                requestedLateFee,
                 grandTotalPrice,
                 paidBeforeCheckout,
                 collectedAtCheckout,
@@ -1656,6 +1716,353 @@ public class ManagerBookingService {
                 outstandingAmount
         );
     }
+
+    /**
+     * API-MGR-STAY-03 (Preview): Xem trước tình trạng phòng trống và chi phí phát sinh khi gia hạn lưu trú.
+     */
+    @Transactional(readOnly = true)
+    public ExtendStayPreviewResponse previewExtendStay(
+            UserPrincipal principal,
+            Long bookingId,
+            LocalDate newCheckOutDate
+    ) {
+        Long homestayId = validateAndGetHomestayId(principal);
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> BusinessException.notFound("BOOKING_NOT_FOUND", "Không tìm thấy đơn đặt phòng"));
+        if (!homestayId.equals(booking.getHomestayId())) {
+            throw BusinessException.forbidden("HOMESTAY_SCOPE_VIOLATION", "Đơn đặt phòng không thuộc cơ sở homestay được giao quản lý");
+        }
+        return evaluateExtendStay(booking, homestayId, newCheckOutDate, false);
+    }
+
+    /**
+     * API-MGR-STAY-03: Xác nhận gia hạn lưu trú cho đơn đang CHECKED_IN.
+     * - Giữ nguyên tuyệt đối các đêm booking_room_nights cũ và giá đã chốt trước đó.
+     * - Chỉ tính giá và chèn thêm các đêm mới [oldCheckOutDate, newCheckOutDate) theo price_rules đang hiệu lực.
+     * - Giữ nguyên deposit_amount; cộng phần tiền phòng tăng thêm vào room_total_price & công nợ khi check-out.
+     */
+    @Transactional
+    public ExtendStayResponse extendStay(
+            UserPrincipal principal,
+            Long bookingId,
+            ExtendStayRequest request
+    ) {
+        Long homestayId = validateAndGetHomestayId(principal);
+        if (request == null || request.newCheckOutDate() == null) {
+            throw BusinessException.badRequest("INVALID_DATE_RANGE", "Ngày trả phòng mới không được để trống");
+        }
+
+        Booking booking = bookingRepository.findByIdForUpdate(bookingId)
+                .orElseThrow(() -> BusinessException.notFound("BOOKING_NOT_FOUND", "Không tìm thấy đơn đặt phòng"));
+        if (!homestayId.equals(booking.getHomestayId())) {
+            throw BusinessException.forbidden("HOMESTAY_SCOPE_VIOLATION", "Đơn đặt phòng không thuộc cơ sở homestay được giao quản lý");
+        }
+
+        LocalDate oldCheckOutDate = booking.getCheckOutDate();
+        LocalDate newCheckOutDate = request.newCheckOutDate();
+        ExtendStayPreviewResponse preview = evaluateExtendStay(booking, homestayId, newCheckOutDate, true);
+
+        // Chèn thêm các dòng booking_room_nights chỉ cho các đêm mới [oldCheckOutDate, newCheckOutDate)
+        List<BookingRoom> bookingRooms = bookingRoomRepository.findByBookingId(booking.getId());
+        List<Long> roomIds = bookingRooms.stream().map(BookingRoom::getRoomId).sorted().toList();
+        List<Room> rooms = roomRepository.findAllById(roomIds);
+
+        List<BookingRoomNight> addedNights = buildRoomNights(homestayId, rooms, oldCheckOutDate, newCheckOutDate);
+        addedNights.forEach(night -> night.setBookingId(booking.getId()));
+        try {
+            bookingRoomNightRepository.saveAllAndFlush(addedNights);
+        } catch (DataIntegrityViolationException exception) {
+            throw BusinessException.conflict("ROOM_NOT_AVAILABLE",
+                    "Phòng vừa được khách khác đặt trong khoảng ngày gia hạn. Vui lòng kiểm tra lại lịch phòng.");
+        }
+
+        long newRoomTotalPrice = Math.addExact(booking.getRoomTotalPrice(), preview.addedRoomPrice());
+        booking.setCheckOutDate(newCheckOutDate);
+        booking.setRoomTotalPrice(newRoomTotalPrice);
+
+        // Ghi nhận dấu vết gia hạn lưu trú vào booking.note
+        DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        StringBuilder extNote = new StringBuilder("Gia hạn lưu trú: ")
+                .append(oldCheckOutDate.format(dateFmt))
+                .append(" → ")
+                .append(newCheckOutDate.format(dateFmt))
+                .append(" (+")
+                .append(preview.addedNights())
+                .append(" đêm, +")
+                .append(preview.addedRoomPrice())
+                .append(" VND)");
+        if (request.note() != null && !request.note().isBlank()) {
+            extNote.append(" - ").append(request.note().trim());
+        }
+        String notePrefix = (booking.getNote() != null && !booking.getNote().isBlank()) ? booking.getNote() + " | " : "";
+        String updatedNote = notePrefix + extNote;
+        if (updatedNote.length() > BOOKING_NOTE_MAX_LENGTH) {
+            updatedNote = updatedNote.substring(0, BOOKING_NOTE_MAX_LENGTH - 3) + "...";
+        }
+        booking.setNote(updatedNote);
+
+        Booking saved = bookingRepository.saveAndFlush(booking);
+
+        long serviceUsedTotal = bookingServiceRepository.findByBookingIdOrderByIdAsc(saved.getId()).stream()
+                .filter(s -> s.getStatus() == BookingService.BookingServiceStatus.USED)
+                .mapToLong(s -> (long) s.getUnitPrice() * s.getQuantity())
+                .sum();
+        long lateFee = saved.getLateCheckoutFee() != null ? saved.getLateCheckoutFee() : 0L;
+        long grandTotalPrice = Math.addExact(Math.addExact(saved.getRoomTotalPrice(), serviceUsedTotal), lateFee);
+        long paidAmount = paymentRepository.sumConfirmedAmounts(
+                saved.getId(),
+                List.of(Payment.PaymentType.DEPOSIT, Payment.PaymentType.PAYMENT),
+                Payment.PaymentStatus.CONFIRMED
+        );
+        long outstandingAmount = Math.max(0L, grandTotalPrice - paidAmount);
+
+        return new ExtendStayResponse(
+                saved.getId(),
+                saved.getCode(),
+                saved.getStatus(),
+                oldCheckOutDate,
+                saved.getCheckOutDate(),
+                preview.addedNights(),
+                preview.totalNightsAfterExtend(),
+                preview.addedRoomPrice(),
+                saved.getRoomTotalPrice(),
+                grandTotalPrice,
+                paidAmount,
+                outstandingAmount,
+                preview.addedNightBreakdown()
+        );
+    }
+
+    /**
+     * Kiểm tra điều kiện, tồn kho phòng và tính giá cho các đêm gia hạn [oldCheckOutDate, newCheckOutDate).
+     * Khi {@code throwOnConflict = true} (luồng xác nhận gia hạn) sẽ ném 409 ROOM_NOT_AVAILABLE nếu trùng lịch.
+     */
+    private ExtendStayPreviewResponse evaluateExtendStay(
+            Booking booking,
+            Long homestayId,
+            LocalDate newCheckOutDate,
+            boolean throwOnConflict
+    ) {
+        if (booking.getStatus() != BookingStatus.CHECKED_IN) {
+            throw BusinessException.conflict("BOOKING_STATE_CONFLICT",
+                    "Chỉ cho phép gia hạn lưu trú đối với đơn đang ở trạng thái đang lưu trú (CHECKED_IN)");
+        }
+        if (newCheckOutDate == null) {
+            throw BusinessException.badRequest("INVALID_DATE_RANGE", "Ngày trả phòng mới không được để trống");
+        }
+        LocalDate oldCheckOutDate = booking.getCheckOutDate();
+        LocalDate today = LocalDate.now(clock);
+        if (!newCheckOutDate.isAfter(oldCheckOutDate)) {
+            throw BusinessException.badRequest("INVALID_DATE_RANGE",
+                    "Ngày trả phòng mới phải sau ngày trả phòng hiện tại (" + oldCheckOutDate + ")");
+        }
+        if (!newCheckOutDate.isAfter(today)) {
+            throw BusinessException.badRequest("INVALID_DATE_RANGE",
+                    "Ngày trả phòng mới phải sau ngày hiện tại (" + today + ")");
+        }
+
+        long addedNights = java.time.temporal.ChronoUnit.DAYS.between(oldCheckOutDate, newCheckOutDate);
+        long totalNightsAfterExtend = java.time.temporal.ChronoUnit.DAYS.between(booking.getCheckInDate(), newCheckOutDate);
+        int maxNights = resolveMaxNights(booking);
+        if (totalNightsAfterExtend > maxNights) {
+            throw BusinessException.badRequest("MAX_NIGHTS_EXCEEDED",
+                    "Tổng số đêm lưu trú sau gia hạn (" + totalNightsAfterExtend
+                            + " đêm) vượt quá giới hạn tối đa cho phép (" + maxNights + " đêm)");
+        }
+
+        List<BookingRoom> bookingRooms = bookingRoomRepository.findByBookingId(booking.getId());
+        List<Long> roomIds = bookingRooms.stream().map(BookingRoom::getRoomId).sorted().toList();
+        List<Room> rooms = roomRepository.findAllById(roomIds);
+        // Map: roomId -> Room để tra tên phòng và kiểm tra trạng thái ACTIVE
+        Map<Long, Room> roomById = rooms.stream().collect(Collectors.toMap(Room::getId, r -> r));
+        for (Long rid : roomIds) {
+            Room room = roomById.get(rid);
+            if (room == null || room.getStatus() != RoomStatus.ACTIVE) {
+                String roomLabel = room != null ? room.getName() : ("Phòng #" + rid);
+                throw BusinessException.conflict("ROOM_NOT_ACTIVE",
+                        roomLabel + " hiện không ở trạng thái mở bán (ACTIVE), không thể gia hạn lưu trú");
+            }
+        }
+
+        long paidAmount = paymentRepository.sumConfirmedAmounts(
+                booking.getId(),
+                List.of(Payment.PaymentType.DEPOSIT, Payment.PaymentType.PAYMENT),
+                Payment.PaymentStatus.CONFIRMED
+        );
+        long serviceUsedTotal = bookingServiceRepository.findByBookingIdOrderByIdAsc(booking.getId()).stream()
+                .filter(s -> s.getStatus() == BookingService.BookingServiceStatus.USED)
+                .mapToLong(s -> (long) s.getUnitPrice() * s.getQuantity())
+                .sum();
+
+        // Kiểm tra trùng lịch các đêm mới [oldCheckOutDate, newCheckOutDate)
+        List<Object[]> rawConflicts = bookingRoomNightRepository.findExistingNights(roomIds, oldCheckOutDate, newCheckOutDate);
+        if (!rawConflicts.isEmpty()) {
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+            List<String> conflictDescriptions = new ArrayList<>(rawConflicts.size());
+            for (Object[] row : rawConflicts) {
+                Long conflictRoomId = row[0] instanceof Number n ? n.longValue() : null;
+                LocalDate conflictDate = row[1] instanceof LocalDate ld ? ld
+                        : (row[1] instanceof java.sql.Date sd ? sd.toLocalDate() : null);
+                Room conflictRoom = conflictRoomId != null ? roomById.get(conflictRoomId) : null;
+                String rName = conflictRoom != null ? conflictRoom.getName() : ("Phòng #" + conflictRoomId);
+                String dStr = conflictDate != null ? conflictDate.format(fmt) : "";
+                conflictDescriptions.add(rName + " đã có đơn đặt đêm " + dStr);
+            }
+            if (throwOnConflict) {
+                throw BusinessException.conflict("ROOM_NOT_AVAILABLE",
+                        "Không thể gia hạn vì phòng đã có khách đặt: " + String.join("; ", conflictDescriptions));
+            }
+            return new ExtendStayPreviewResponse(
+                    false,
+                    conflictDescriptions,
+                    oldCheckOutDate,
+                    newCheckOutDate,
+                    addedNights,
+                    totalNightsAfterExtend,
+                    0L,
+                    booking.getRoomTotalPrice(),
+                    paidAmount,
+                    Math.max(0L, booking.getRoomTotalPrice() + serviceUsedTotal - paidAmount),
+                    List.of()
+            );
+        }
+
+        // Tính giá các đêm mới theo price_rules đang áp dụng (không đụng các đêm cũ)
+        List<BookingRoomNight> addedNightEntities = buildRoomNights(homestayId, rooms, oldCheckOutDate, newCheckOutDate);
+        long addedRoomPrice = addedNightEntities.stream()
+                .mapToLong(BookingRoomNight::getNightlyPrice)
+                .reduce(0L, Math::addExact);
+        long newRoomTotalPrice = Math.addExact(booking.getRoomTotalPrice(), addedRoomPrice);
+        long newOutstandingAmount = Math.max(0L, newRoomTotalPrice + serviceUsedTotal - paidAmount);
+
+        List<ExtendedNightItem> breakdown = addedNightEntities.stream()
+                .map(n -> {
+                    Room room = roomById.get(n.getId().getRoomId());
+                    String rName = room != null ? room.getName() : ("Phòng #" + n.getId().getRoomId());
+                    return new ExtendedNightItem(
+                            n.getId().getRoomId(),
+                            rName,
+                            n.getId().getStayDate(),
+                            n.getNightlyPrice(),
+                            n.getAppliedRuleNameSnapshot()
+                    );
+                })
+                .toList();
+
+        return new ExtendStayPreviewResponse(
+                true,
+                List.of(),
+                oldCheckOutDate,
+                newCheckOutDate,
+                addedNights,
+                totalNightsAfterExtend,
+                addedRoomPrice,
+                newRoomTotalPrice,
+                paidAmount,
+                newOutstandingAmount,
+                breakdown
+        );
+    }
+
+    /** Đánh giá tình trạng trả phòng muộn và mức phụ thu gợi ý từ STAY.late_checkout_rules. */
+    private LateCheckoutEvaluation evaluateLateCheckout(Booking booking, LocalDateTime now) {
+        LocalTime checkOutDeadline = resolveBookingCheckOutDeadline(booking);
+        LocalDateTime deadlineDateTime = LocalDateTime.of(booking.getCheckOutDate(), checkOutDeadline);
+
+        List<BookingRoomNight> allNights = bookingRoomNightRepository
+                .findByBookingIdOrderByIdRoomIdAscIdStayDateAsc(booking.getId());
+        LocalDate lastStayDate = booking.getCheckOutDate().minusDays(1);
+        long lastNightRoomPrice = allNights.stream()
+                .filter(n -> lastStayDate.equals(n.getId().getStayDate()))
+                .mapToLong(BookingRoomNight::getNightlyPrice)
+                .sum();
+        if (lastNightRoomPrice <= 0L) {
+            long totalNights = Math.max(1L, java.time.temporal.ChronoUnit.DAYS.between(booking.getCheckInDate(), booking.getCheckOutDate()));
+            lastNightRoomPrice = booking.getRoomTotalPrice() / totalNights;
+        }
+
+        if (!now.isAfter(deadlineDateTime)) {
+            return new LateCheckoutEvaluation(false, 0L, checkOutDeadline, lastNightRoomPrice, 0, 0L);
+        }
+
+        long rawMinutes = java.time.temporal.ChronoUnit.MINUTES.between(deadlineDateTime, now);
+        long overdueMinutes = Math.max(1L, rawMinutes);
+
+        String rulesJson = resolveBookingLateCheckoutRulesJson(booking);
+        int suggestedPercent = homestayPolicyService.resolveSuggestedLateCheckoutPercent(rulesJson, overdueMinutes);
+        long suggestedFee = BigDecimal.valueOf(lastNightRoomPrice)
+                .multiply(BigDecimal.valueOf(suggestedPercent))
+                .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
+                .longValueExact();
+
+        return new LateCheckoutEvaluation(true, overdueMinutes, checkOutDeadline, lastNightRoomPrice, suggestedPercent, suggestedFee);
+    }
+
+    /** Ưu tiên đọc hạn trả phòng từ policy_snapshot của đơn, fallback sang chính sách STAY.check_out_deadline hiện hành. */
+    private LocalTime resolveBookingCheckOutDeadline(Booking booking) {
+        if (booking.getPolicySnapshot() != null && !booking.getPolicySnapshot().isBlank()) {
+            try {
+                JsonNode snap = objectMapper.readTree(booking.getPolicySnapshot());
+                if (snap.hasNonNull("checkOutDeadline")) {
+                    return LocalTime.parse(snap.get("checkOutDeadline").asText().trim());
+                }
+            } catch (Exception ignored) {
+                // Fallback sang policy_settings hiện hành
+            }
+        }
+        return getStayCheckOutDeadline();
+    }
+
+    /** Ưu tiên đọc biểu phụ thu trả muộn từ policy_snapshot của đơn, fallback sang STAY.late_checkout_rules hiện hành. */
+    private String resolveBookingLateCheckoutRulesJson(Booking booking) {
+        if (booking.getPolicySnapshot() != null && !booking.getPolicySnapshot().isBlank()) {
+            try {
+                JsonNode snap = objectMapper.readTree(booking.getPolicySnapshot());
+                if (snap.hasNonNull("lateCheckoutRules")) {
+                    JsonNode rulesNode = snap.get("lateCheckoutRules");
+                    return rulesNode.isTextual() ? rulesNode.asText() : rulesNode.toString();
+                }
+            } catch (Exception ignored) {
+                // Fallback sang policy_settings hiện hành
+            }
+        }
+        return policySettingRepository.findByPolicyGroupAndPolicyKey("STAY", "late_checkout_rules")
+                .map(PolicySetting::getPolicyValue)
+                .orElse(HomestayPolicyService.DEFAULT_LATE_CHECKOUT_RULES_JSON);
+    }
+
+    /** Lấy số đêm tối đa từ policy_snapshot của đơn hoặc chính sách BOOKING.max_nights hiện hành. */
+    private int resolveMaxNights(Booking booking) {
+        if (booking.getPolicySnapshot() != null && !booking.getPolicySnapshot().isBlank()) {
+            try {
+                JsonNode snap = objectMapper.readTree(booking.getPolicySnapshot());
+                if (snap.hasNonNull("maxNights") && snap.get("maxNights").isIntegralNumber()) {
+                    return snap.get("maxNights").asInt();
+                }
+            } catch (Exception ignored) {
+                // Fallback xuống policy_settings
+            }
+        }
+        return policySettingRepository.findByPolicyGroupAndPolicyKey("BOOKING", "max_nights")
+                .map(PolicySetting::getPolicyValue)
+                .map(val -> {
+                    try {
+                        return Integer.parseInt(val.trim());
+                    } catch (NumberFormatException e) {
+                        return 30;
+                    }
+                })
+                .orElse(30);
+    }
+
+    private record LateCheckoutEvaluation(
+            boolean isLateCheckOut,
+            long overdueMinutes,
+            LocalTime checkOutDeadline,
+            long lastNightRoomPrice,
+            int suggestedPercent,
+            long suggestedFee
+    ) {}
 
     /**
      * API-MGR-BOOK-07: Xem cân đối tài chính và công nợ booking phục vụ check-out và quản lý lưu trú.
@@ -1671,6 +2078,7 @@ public class ManagerBookingService {
         }
 
         long roomTotalPrice = booking.getRoomTotalPrice();
+        long lateCheckoutFee = booking.getLateCheckoutFee() != null ? booking.getLateCheckoutFee() : 0L;
         List<BookingService> services = bookingServiceRepository.findByBookingIdOrderByIdAsc(booking.getId());
         long serviceTotalPrice = services.stream()
                 .filter(s -> s.getStatus() == BookingService.BookingServiceStatus.USED)
@@ -1707,20 +2115,41 @@ public class ManagerBookingService {
                 refundPendingAmount = null;
             }
         } else {
-            grandTotalPrice = roomTotalPrice + serviceTotalPrice;
+            grandTotalPrice = roomTotalPrice + serviceTotalPrice + lateCheckoutFee;
             long netPaid = paidAmount - refundedAmount;
             outstandingAmount = Math.max(0L, grandTotalPrice - netPaid);
             refundPendingAmount = 0L;
         }
 
+        // Tính gợi ý phụ thu trả phòng muộn trực tiếp khi đơn đang CHECKED_IN
+        boolean isLateCheckOut = false;
+        long overdueMinutes = 0L;
+        long lastNightRoomPrice = 0L;
+        int suggestedLatePercent = 0;
+        long suggestedLateFee = 0L;
+        if (booking.getStatus() == BookingStatus.CHECKED_IN) {
+            LateCheckoutEvaluation lateEval = evaluateLateCheckout(booking, LocalDateTime.now(clock));
+            isLateCheckOut = lateEval.isLateCheckOut();
+            overdueMinutes = lateEval.overdueMinutes();
+            lastNightRoomPrice = lateEval.lastNightRoomPrice();
+            suggestedLatePercent = lateEval.suggestedPercent();
+            suggestedLateFee = lateEval.suggestedFee();
+        }
+
         return new BookingBalanceResponse(
                 roomTotalPrice,
                 serviceTotalPrice,
+                lateCheckoutFee,
                 grandTotalPrice,
                 paidAmount,
                 refundedAmount,
                 outstandingAmount,
-                refundPendingAmount
+                refundPendingAmount,
+                isLateCheckOut,
+                overdueMinutes,
+                lastNightRoomPrice,
+                suggestedLatePercent,
+                suggestedLateFee
         );
     }
 
@@ -1745,5 +2174,5 @@ public class ManagerBookingService {
     }
 
     private record BookingPolicy(int minNights, int maxNights, int maxAdvanceDays,
-                                 int depositPercent, int holdHours, String refundRules) {}
+                                 int depositPercent, int holdHours, String refundRules, String lateCheckoutRules) {}
 }

@@ -13,6 +13,7 @@ import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
 import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse;
 import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse.BookingPolicyDto;
 import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse.CancellationPolicyDto;
+import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse.LateCheckoutRuleDto;
 import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse.PaymentPolicyDto;
 import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse.RefundRuleDto;
 import vn.edu.hust.homestay.policy.dto.HomestayPolicyResponse.StayPolicyDto;
@@ -106,10 +107,12 @@ public class HomestayPolicyService {
         // 3. Quy định lưu trú & giờ giấc (Stay)
         String checkInTime = settings.getOrDefault("STAY.check_in_time", "11:00");
         String checkOutDeadline = settings.getOrDefault("STAY.check_out_deadline", "08:00");
+        List<LateCheckoutRuleDto> lateCheckoutRules = parseLateCheckoutRules(settings.get("STAY.late_checkout_rules"));
         List<String> houseRules = parseHouseRules(settings.get("STAY.house_rules"));
         StayPolicyDto stayPolicy = StayPolicyDto.builder()
                 .checkInTime(checkInTime)
                 .checkOutDeadline(checkOutDeadline)
+                .lateCheckoutRules(lateCheckoutRules)
                 .houseRules(houseRules)
                 .build();
 
@@ -200,6 +203,113 @@ public class HomestayPolicyService {
             log.warn("Không thể phân tích refund_rules JSON: {}", json, e);
             return defaultRefundRules();
         }
+    }
+
+    public static final String DEFAULT_LATE_CHECKOUT_RULES_JSON =
+            "[{\"max_overdue_minutes\":30,\"surcharge_percent\":0},"
+                    + "{\"max_overdue_minutes\":180,\"surcharge_percent\":30},"
+                    + "{\"max_overdue_minutes\":360,\"surcharge_percent\":50},"
+                    + "{\"max_overdue_minutes\":null,\"surcharge_percent\":100}]";
+
+    /** Phân tích JSON STAY.late_checkout_rules thành danh sách bậc phụ thu kèm câu mô tả tiếng Việt. */
+    public List<LateCheckoutRuleDto> parseLateCheckoutRules(String json) {
+        if (json == null || json.isBlank()) {
+            return defaultLateCheckoutRules();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(json);
+            if (!root.isArray()) {
+                return defaultLateCheckoutRules();
+            }
+            List<RawLateRule> finite = new ArrayList<>();
+            RawLateRule catchAll = null;
+            for (JsonNode node : root) {
+                JsonNode minNode = node.get("max_overdue_minutes");
+                int percent = node.path("surcharge_percent").asInt(-1);
+                if (percent < 0 || percent > 100) continue;
+                if (minNode == null || minNode.isNull()) {
+                    catchAll = new RawLateRule(null, percent);
+                } else if (minNode.isIntegralNumber() && minNode.asInt() > 0) {
+                    finite.add(new RawLateRule(minNode.asInt(), percent));
+                }
+            }
+            if (finite.isEmpty() && catchAll == null) {
+                return defaultLateCheckoutRules();
+            }
+            finite.sort(Comparator.comparingInt(RawLateRule::maxOverdueMinutes));
+            List<RawLateRule> ordered = new ArrayList<>(finite);
+            if (catchAll != null) {
+                ordered.add(catchAll);
+            }
+
+            List<LateCheckoutRuleDto> result = new ArrayList<>(ordered.size());
+            for (int i = 0; i < ordered.size(); i++) {
+                RawLateRule current = ordered.get(i);
+                String rangeDesc;
+                if (current.maxOverdueMinutes() == null) {
+                    if (i == 0) {
+                        rangeDesc = "Trả phòng muộn sau giờ quy định";
+                    } else {
+                        rangeDesc = "Trễ trên " + formatDurationVietnamese(ordered.get(i - 1).maxOverdueMinutes());
+                    }
+                } else if (i == 0) {
+                    rangeDesc = "Trễ tối đa " + formatDurationVietnamese(current.maxOverdueMinutes());
+                } else {
+                    rangeDesc = "Trễ trên " + formatDurationVietnamese(ordered.get(i - 1).maxOverdueMinutes())
+                            + " đến " + formatDurationVietnamese(current.maxOverdueMinutes());
+                }
+                String feeDesc = current.surchargePercent() == 0
+                        ? "Miễn phụ thu (0%)"
+                        : "Phụ thu " + current.surchargePercent() + "% giá đêm cuối";
+                result.add(new LateCheckoutRuleDto(
+                        current.maxOverdueMinutes(),
+                        current.surchargePercent(),
+                        rangeDesc + ": " + feeDesc
+                ));
+            }
+            return result;
+        } catch (Exception e) {
+            log.warn("Không thể phân tích late_checkout_rules JSON: {}", json, e);
+            return defaultLateCheckoutRules();
+        }
+    }
+
+    /**
+     * Tra cứu tỷ lệ (%) phụ thu gợi ý theo số phút trễ thực tế (overdueMinutes > 0).
+     * Trả 0 nếu chưa trễ (overdueMinutes <= 0).
+     */
+    public int resolveSuggestedLateCheckoutPercent(String json, long overdueMinutes) {
+        if (overdueMinutes <= 0L) {
+            return 0;
+        }
+        List<LateCheckoutRuleDto> rules = parseLateCheckoutRules(json);
+        for (LateCheckoutRuleDto rule : rules) {
+            if (rule.maxOverdueMinutes() == null || overdueMinutes <= rule.maxOverdueMinutes()) {
+                return rule.surchargePercent();
+            }
+        }
+        return rules.isEmpty() ? 0 : rules.get(rules.size() - 1).surchargePercent();
+    }
+
+    private String formatDurationVietnamese(int totalMinutes) {
+        if (totalMinutes >= 60 && totalMinutes % 60 == 0) {
+            return (totalMinutes / 60) + " giờ";
+        }
+        if (totalMinutes > 60) {
+            return (totalMinutes / 60) + " giờ " + (totalMinutes % 60) + " phút";
+        }
+        return totalMinutes + " phút";
+    }
+
+    private record RawLateRule(Integer maxOverdueMinutes, int surchargePercent) {}
+
+    private List<LateCheckoutRuleDto> defaultLateCheckoutRules() {
+        return List.of(
+                new LateCheckoutRuleDto(30, 0, "Trễ tối đa 30 phút: Miễn phụ thu (0%)"),
+                new LateCheckoutRuleDto(180, 30, "Trễ trên 30 phút đến 3 giờ: Phụ thu 30% giá đêm cuối"),
+                new LateCheckoutRuleDto(360, 50, "Trễ trên 3 giờ đến 6 giờ: Phụ thu 50% giá đêm cuối"),
+                new LateCheckoutRuleDto(null, 100, "Trễ trên 6 giờ: Phụ thu 100% giá đêm cuối")
+        );
     }
 
     private record RawRule(int days, int percent) {}

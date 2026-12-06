@@ -73,6 +73,18 @@ function isOnlinePaymentMethod(method) {
   return method === 'VNPAY';
 }
 
+const FINAL_PAYMENT_TIMING_LABELS = {
+  AT_CHECK_OUT: 'Thanh toán khi trả phòng',
+  AT_CHECK_IN: 'Thanh toán khi nhận phòng',
+  BEFORE_CHECK_IN: 'Thanh toán trước khi nhận phòng',
+};
+
+function formatFinalPaymentTiming(value) {
+  if (!value) return 'Thanh toán khi trả phòng';
+  const key = String(value).trim().toUpperCase();
+  return FINAL_PAYMENT_TIMING_LABELS[key] || value;
+}
+
 export default function CustomerBookingDetailPage() {
   const { bookingId } = useParams();
   const location = useLocation();
@@ -185,9 +197,10 @@ export default function CustomerBookingDetailPage() {
   const appliedPolicy = booking?.appliedPolicy || {};
   const depositPercent = appliedPolicy.depositPercent ?? 30;
   const holdHours = appliedPolicy.holdHours ?? 24;
-  const finalPaymentTiming = appliedPolicy.finalPaymentTiming || 'Thanh toán nốt khi trả phòng';
+  const finalPaymentTiming = formatFinalPaymentTiming(appliedPolicy.finalPaymentTiming);
   const checkInTime = appliedPolicy.checkInTime || CHECK_IN_TIME;
   const checkOutDeadline = appliedPolicy.checkOutDeadline || CHECK_OUT_DEADLINE;
+  const lateCheckoutRules = appliedPolicy.lateCheckoutRules || [];
   const houseRules = appliedPolicy.houseRules || [];
   const refundRules = appliedPolicy.refundRules || [];
 
@@ -602,10 +615,10 @@ export default function CustomerBookingDetailPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-6xl space-y-6 py-6 animate-pulse">
+      <div className="mx-auto max-w-[1360px] space-y-6 py-6 animate-pulse">
         <div className="h-4 w-48 rounded bg-[var(--color-surface-soft)]" />
         <div className="h-10 w-80 rounded-xl bg-[var(--color-surface-soft)]" />
-        <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+        <div className="grid gap-6 xl:gap-8 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
           <div className="space-y-6">
             <div className="h-48 rounded-2xl bg-[var(--color-surface-soft)]" />
             <div className="h-64 rounded-2xl bg-[var(--color-surface-soft)]" />
@@ -654,7 +667,7 @@ export default function CustomerBookingDetailPage() {
   const instruction = booking.paymentInstruction;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 py-4 sm:py-6">
+    <div className="mx-auto max-w-[1360px] space-y-6 py-4 sm:py-6">
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-[var(--color-muted)]">
         <Link to="/" className="hover:text-[var(--color-ink)] transition-colors">
@@ -812,7 +825,7 @@ export default function CustomerBookingDetailPage() {
       )}
 
       {/* Grid nội dung chính và sidebar tóm tắt */}
-      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+      <div className="grid gap-6 xl:gap-8 lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_440px]">
         {/* Cột trái: Chi tiết chính */}
         <div className="space-y-6">
           {/* Card cơ sở homestay */}
@@ -1522,6 +1535,15 @@ export default function CustomerBookingDetailPage() {
                 </span>
               </div>
 
+              {Number(booking.lateCheckoutFee || 0) > 0 && (
+                <div className="flex items-center justify-between text-amber-800">
+                  <span>Phụ thu trả phòng muộn:</span>
+                  <span className="font-semibold">
+                    +{formatVnd(booking.lateCheckoutFee)}
+                  </span>
+                </div>
+              )}
+
               <div className="flex items-center justify-between text-[var(--color-body)]">
                 <span>Tiền cọc quy định:</span>
                 <span className="font-semibold text-[var(--color-primary)]">
@@ -1553,15 +1575,15 @@ export default function CustomerBookingDetailPage() {
 
             {/* Chính sách áp dụng cho đơn đặt phòng */}
             <div className="border-t border-[var(--color-border)] pt-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-1.5">
-                  <ShieldCheck className="h-4 w-4 text-[var(--color-primary)]" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-1.5 whitespace-nowrap">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
                   Chính sách áp dụng
                 </span>
-                <span className="text-[11px] text-[var(--color-muted)]">Đơn #{booking.code}</span>
+                <span className="text-xs font-mono text-[var(--color-muted)] whitespace-nowrap">Đơn #{booking.code}</span>
               </div>
 
-              <div className="space-y-2.5 text-xs">
+              <div className="space-y-3 text-[13px] leading-relaxed">
                 {/* 1. Nhận & trả phòng */}
                 <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-3 space-y-1.5">
                   <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
@@ -1576,6 +1598,20 @@ export default function CustomerBookingDetailPage() {
                       Trả phòng trước <strong className="text-[var(--color-ink)]">{checkOutDeadline}</strong> ngày {formatDate(booking.checkOutDate)}
                     </li>
                   </ul>
+                  {lateCheckoutRules.length > 0 && (
+                    <div className="border-t border-[var(--color-border)]/70 pt-2 mt-2 space-y-1">
+                      <p className="text-[11px] font-semibold text-[var(--color-ink)]">
+                        Phụ thu trả phòng muộn (theo giá đêm cuối):
+                      </p>
+                      <ul className="text-[var(--color-muted)] space-y-0.5 pl-4 list-disc">
+                        {lateCheckoutRules.map((rule, idx) => (
+                          <li key={rule.maxOverdueMinutes ?? `late-${idx}`}>
+                            {rule.description}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
 
                 {/* 2. Đặt cọc & thanh toán */}

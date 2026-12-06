@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Banknote,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Clock,
@@ -36,6 +37,9 @@ export default function ManagerCheckOutBookingPage() {
 
   // Form states
   const [serviceDecisions, setServiceDecisions] = useState({});
+  const [lateFeeMode, setLateFeeMode] = useState('SUGGESTED'); // 'SUGGESTED' | 'WAIVE' | 'CUSTOM'
+  const [customLateFeeInput, setCustomLateFeeInput] = useState('');
+  const [lateCheckoutReason, setLateCheckoutReason] = useState('');
   const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState('CASH');
   const [checkoutPaymentRef, setCheckoutPaymentRef] = useState('');
   const [checkoutPaymentNote, setCheckoutPaymentNote] = useState('Thu phần còn lại khi trả phòng');
@@ -97,21 +101,29 @@ export default function ManagerCheckOutBookingPage() {
   const checkInStartStr = booking?.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
   const stayEndStr = booking?.checkOutDate ? `${booking.checkOutDate}T${effectiveCheckOutDeadline}` : null;
 
-  const isLateCheckOut = Boolean(stayEndStr && currentDateTimeStr > stayEndStr);
+  const isLocalLateCheckOut = Boolean(stayEndStr && currentDateTimeStr > stayEndStr);
+  const isLateCheckOut =
+    balance?.isLateCheckOut != null ? Boolean(balance.isLateCheckOut) : isLocalLateCheckOut;
   const isCheckOutTooEarly = Boolean(checkInStartStr && currentDateTimeStr < checkInStartStr);
   const isCheckedIn = booking?.status === 'CHECKED_IN';
   // Chuẩn PMS thực tế: cho phép check-out & quyết toán cả khi đã quá hạn trả phòng (trả phòng muộn)
   const canCheckOut = Boolean(isCheckedIn && !isCheckOutTooEarly);
 
-  const overdueLabel = (() => {
-    if (!isLateCheckOut || !booking?.checkOutDate) return '';
+  const overdueMinutes = (() => {
+    if (!isLateCheckOut) return 0;
+    if (balance?.overdueMinutes != null) return Math.max(0, Number(balance.overdueMinutes));
+    if (!booking?.checkOutDate) return 0;
     const [year, month, day] = booking.checkOutDate.split('-').map(Number);
     const [hours, minutes] = effectiveCheckOutDeadline.split(':').map(Number);
     const deadlineDate = new Date(year, month - 1, day, hours, minutes, 0);
-    const diffMinutes = Math.max(0, Math.floor((now.getTime() - deadlineDate.getTime()) / 60_000));
-    const daysOver = Math.floor(diffMinutes / 1440);
-    const hoursOver = Math.floor((diffMinutes % 1440) / 60);
-    const minsOver = diffMinutes % 60;
+    return Math.max(0, Math.floor((now.getTime() - deadlineDate.getTime()) / 60_000));
+  })();
+
+  const overdueLabel = (() => {
+    if (!isLateCheckOut) return '';
+    const daysOver = Math.floor(overdueMinutes / 1440);
+    const hoursOver = Math.floor((overdueMinutes % 1440) / 60);
+    const minsOver = overdueMinutes % 60;
     if (daysOver > 0) {
       return `${daysOver} ngày${hoursOver > 0 ? ` ${hoursOver} giờ` : ''}`;
     }
@@ -120,6 +132,25 @@ export default function ManagerCheckOutBookingPage() {
     }
     return `${Math.max(1, minsOver)} phút`;
   })();
+
+  const lastNightRoomPrice = Number(balance?.lastNightRoomPrice || 0);
+  const suggestedLateCheckoutPercent = Number(balance?.suggestedLateCheckoutPercent || 0);
+  const suggestedLateCheckoutFee = isLateCheckOut ? Number(balance?.suggestedLateCheckoutFee || 0) : 0;
+
+  const appliedLateCheckoutFee = (() => {
+    if (!isLateCheckOut) return 0;
+    if (lateFeeMode === 'WAIVE') return 0;
+    if (lateFeeMode === 'CUSTOM') {
+      const cleaned = String(customLateFeeInput || '').replace(/[^\d]/g, '');
+      const parsed = cleaned ? Number.parseInt(cleaned, 10) : 0;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+    return suggestedLateCheckoutFee;
+  })();
+
+  const requiresLateCheckoutReason = Boolean(
+    isLateCheckOut && suggestedLateCheckoutFee > 0 && appliedLateCheckoutFee !== suggestedLateCheckoutFee
+  );
 
   const nights =
     booking?.checkInDate && booking?.checkOutDate
@@ -143,7 +174,8 @@ export default function ManagerCheckOutBookingPage() {
     .filter((s) => serviceDecisions[s.id] === 'USED')
     .reduce((sum, s) => sum + Number(s.totalPrice || 0), 0);
   const checkoutServiceTotalPrice = checkoutExistingUsedPrice + checkoutNewlyUsedPrice;
-  const checkoutGrandTotalPrice = checkoutRoomTotalPrice + checkoutServiceTotalPrice;
+  const checkoutGrandTotalPrice =
+    checkoutRoomTotalPrice + checkoutServiceTotalPrice + appliedLateCheckoutFee;
 
   // Tiền đã thanh toán trước (DEPOSIT và PAYMENT đã CONFIRMED)
   const checkoutPaidBefore =
@@ -198,6 +230,11 @@ export default function ManagerCheckOutBookingPage() {
       return;
     }
 
+    if (requiresLateCheckoutReason && !lateCheckoutReason.trim()) {
+      setFormError('Vui lòng nhập lý do khi miễn hoặc điều chỉnh mức phụ thu trả phòng muộn.');
+      return;
+    }
+
     const usedBookingServiceIds = [];
     const unusedBookingServiceIds = [];
     for (const s of registeredServices) {
@@ -224,6 +261,8 @@ export default function ManagerCheckOutBookingPage() {
       const res = await checkOutManagerBookingApi(booking.id, {
         usedBookingServiceIds,
         unusedBookingServiceIds,
+        lateCheckoutFee: isLateCheckOut ? appliedLateCheckoutFee : 0,
+        lateCheckoutReason: isLateCheckOut ? lateCheckoutReason?.trim() || null : null,
         payment: paymentPayload,
         note: checkOutNote?.trim() || null,
       });
@@ -362,17 +401,27 @@ export default function ManagerCheckOutBookingPage() {
           </div>
         </div>
       ) : isLateCheckOut ? (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-          <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-          <div className="space-y-1">
-            <p className="font-bold text-amber-950">
-              Trả phòng muộn (quá hạn {overdueLabel})
-            </p>
-            <p className="text-amber-900 leading-relaxed">
-              Hạn trả phòng tiêu chuẩn là <strong>{effectiveCheckOutDeadline}</strong> ngày{' '}
-              <strong>{formatDate(booking.checkOutDate)}</strong>. Hệ thống vẫn cho phép bạn chốt dịch vụ, thu công nợ còn lại và hoàn tất Check-out để giải phóng phòng cho lượt khách tiếp theo (thời điểm trả muộn sẽ được ghi nhận tự động vào ghi chú đơn).
-            </p>
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+            <div className="space-y-1">
+              <p className="font-bold text-amber-950">
+                Trả phòng muộn (quá hạn {overdueLabel})
+              </p>
+              <p className="text-amber-900 leading-relaxed">
+                Hạn trả phòng tiêu chuẩn là <strong>{effectiveCheckOutDeadline}</strong> ngày{' '}
+                <strong>{formatDate(booking.checkOutDate)}</strong>. Bạn có thể chốt phụ thu trả muộn (hoặc miễn kèm lý do) và hoàn tất Check-out ngay, hoặc gia hạn lưu trú nếu khách muốn ở thêm đêm.
+              </p>
+            </div>
           </div>
+          <Link
+            to={`/manager/bookings/${booking.id}`}
+            state={{ openExtendStay: true }}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3.5 py-2 text-xs font-bold text-amber-900 shadow-2xs transition hover:bg-amber-100"
+          >
+            <CalendarPlus className="h-4 w-4 text-amber-700" />
+            <span>Khách ở thêm đêm? Gia hạn</span>
+          </Link>
         </div>
       ) : null}
 
@@ -606,6 +655,115 @@ export default function ManagerCheckOutBookingPage() {
               Quyết toán hóa đơn
             </h2>
 
+            {/* Phụ thu trả phòng muộn (chỉ hiển thị khi đơn đang quá hạn trả phòng) */}
+            {isCheckedIn && isLateCheckOut && (
+              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-amber-950">Phụ thu trả phòng muộn</span>
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900 tabular-nums">
+                    Gợi ý {suggestedLateCheckoutPercent}%
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-amber-900">
+                  Giá đêm cuối: <strong>{formatVnd(lastNightRoomPrice)}</strong> · Mức gợi ý theo chính sách:{' '}
+                  <strong>{formatVnd(suggestedLateCheckoutFee)}</strong>
+                </p>
+
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLateFeeMode('SUGGESTED');
+                      setFormError('');
+                    }}
+                    aria-pressed={lateFeeMode === 'SUGGESTED'}
+                    className={`rounded-lg border px-2.5 py-2 text-center font-semibold transition cursor-pointer ${
+                      lateFeeMode === 'SUGGESTED'
+                        ? 'border-amber-700 bg-amber-700 text-white'
+                        : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
+                    }`}
+                  >
+                    Gợi ý ({formatVnd(suggestedLateCheckoutFee)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLateFeeMode('WAIVE');
+                      setFormError('');
+                    }}
+                    aria-pressed={lateFeeMode === 'WAIVE'}
+                    className={`rounded-lg border px-2.5 py-2 text-center font-semibold transition cursor-pointer ${
+                      lateFeeMode === 'WAIVE'
+                        ? 'border-amber-700 bg-amber-700 text-white'
+                        : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
+                    }`}
+                  >
+                    Miễn phụ thu (0 ₫)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLateFeeMode('CUSTOM');
+                      if (!customLateFeeInput) {
+                        setCustomLateFeeInput(String(suggestedLateCheckoutFee || 0));
+                      }
+                      setFormError('');
+                    }}
+                    aria-pressed={lateFeeMode === 'CUSTOM'}
+                    className={`rounded-lg border px-2.5 py-2 text-center font-semibold transition cursor-pointer ${
+                      lateFeeMode === 'CUSTOM'
+                        ? 'border-amber-700 bg-amber-700 text-white'
+                        : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
+                    }`}
+                  >
+                    Tùy chỉnh
+                  </button>
+                </div>
+
+                {lateFeeMode === 'CUSTOM' && (
+                  <div>
+                    <label
+                      htmlFor="customLateFeeInput"
+                      className="mb-1 block text-[11px] font-semibold text-amber-950"
+                    >
+                      Số tiền phụ thu tùy chỉnh (VND)
+                    </label>
+                    <input
+                      id="customLateFeeInput"
+                      type="number"
+                      min={0}
+                      step={10000}
+                      value={customLateFeeInput}
+                      onChange={(e) => setCustomLateFeeInput(e.target.value)}
+                      placeholder="VD: 100000"
+                      className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-semibold tabular-nums text-[var(--color-ink)] outline-none focus:border-amber-700 focus:ring-2 focus:ring-amber-600/20"
+                    />
+                  </div>
+                )}
+
+                {requiresLateCheckoutReason && (
+                  <div>
+                    <label
+                      htmlFor="lateCheckoutReasonInput"
+                      className="mb-1 block text-[11px] font-semibold text-amber-950"
+                    >
+                      Lý do miễn / điều chỉnh phụ thu <span className="text-[var(--color-danger)]">*</span>
+                    </label>
+                    <input
+                      id="lateCheckoutReasonInput"
+                      type="text"
+                      maxLength={300}
+                      required
+                      value={lateCheckoutReason}
+                      onChange={(e) => setLateCheckoutReason(e.target.value)}
+                      placeholder="VD: Khách quen / đã thỏa thuận trả muộn với quản lý"
+                      className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-[var(--color-ink)] outline-none focus:border-amber-700 focus:ring-2 focus:ring-amber-600/20"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Chi tiết các khoản */}
             <dl className="space-y-2.5 text-sm">
               <div className="flex items-center justify-between">
@@ -621,6 +779,15 @@ export default function ManagerCheckOutBookingPage() {
                   {checkoutServiceTotalPrice > 0 ? `+${formatVnd(checkoutServiceTotalPrice)}` : '0 ₫'}
                 </dd>
               </div>
+
+              {(isLateCheckOut || appliedLateCheckoutFee > 0) && (
+                <div className="flex items-center justify-between">
+                  <dt className="text-amber-800">Phụ thu trả phòng muộn</dt>
+                  <dd className="font-semibold tabular-nums text-amber-900">
+                    {appliedLateCheckoutFee > 0 ? `+${formatVnd(appliedLateCheckoutFee)}` : '0 ₫'}
+                  </dd>
+                </div>
+              )}
 
               <div className="flex items-center justify-between border-t border-[var(--color-border)] pt-3">
                 <dt className="font-semibold text-[var(--color-ink)]">Tổng giá trị đơn</dt>

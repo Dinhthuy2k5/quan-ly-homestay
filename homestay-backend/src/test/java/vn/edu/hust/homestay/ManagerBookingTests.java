@@ -2918,27 +2918,40 @@ class ManagerBookingTests {
     }
 
     @Test
-    @DisplayName("API-MGR-STAY-02: Cho phép trả phòng muộn sau 08:00 ngày check-out, tất toán thành công và ghi dấu vết vào ghi chú")
+    @DisplayName("API-MGR-BOOK-07 & STAY-02: Trả phòng muộn sau 08:00 gợi ý đúng phụ thu 30% từ STAY.late_checkout_rules, chốt lateCheckoutFee và ghi dấu vết")
     void checkOut_After08AMDeadline_SucceedsAsLateCheckout() throws Exception {
         LocalDate checkIn = LocalDate.now().minusDays(2);
         LocalDate checkOut = LocalDate.now();
         Booking booking = createSampleBooking(homestay1Id, room1, "HS-L8-" + UUID.randomUUID().toString().substring(0, 4),
                 "0988900099", "Khách Trả Phòng Muộn", checkIn, checkOut, BookingStatus.CHECKED_IN);
 
-        // Giả lập đồng hồ lúc 10:00 sáng ngày trả phòng (muộn 2 tiếng so với hạn 08:00)
+        // Giả lập đồng hồ lúc 10:00 sáng ngày trả phòng (muộn 120 phút so với hạn 08:00 -> mức 30% của đêm cuối 500k = 150k)
         managerBookingService.setClock(Clock.fixed(
                 LocalDateTime.of(checkOut, LocalTime.of(10, 0)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
                 ZoneId.of("Asia/Ho_Chi_Minh")
         ));
 
+        // 1. API balance phải trả đúng cờ quá hạn + gợi ý phụ thu
+        mockMvc.perform(get("/api/v1/manager/bookings/" + booking.getId() + "/balance")
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lateCheckoutFee", is(0)))
+                .andExpect(jsonPath("$.data.isLateCheckOut", is(true)))
+                .andExpect(jsonPath("$.data.overdueMinutes", is(120)))
+                .andExpect(jsonPath("$.data.lastNightRoomPrice", is(500000)))
+                .andExpect(jsonPath("$.data.suggestedLateCheckoutPercent", is(30)))
+                .andExpect(jsonPath("$.data.suggestedLateCheckoutFee", is(150000)));
+
+        // 2. Check-out áp dụng đúng mức phụ thu gợi ý 150.000đ -> tổng đơn 1.150.000đ
         String payload = """
                 {
                   "usedBookingServiceIds": [],
                   "unusedBookingServiceIds": [],
+                  "lateCheckoutFee": 150000,
                   "payment": {
-                    "amount": 1000000,
+                    "amount": 1150000,
                     "method": "CASH",
-                    "note": "Thu đủ tiền phòng khi khách trả muộn lúc 10h"
+                    "note": "Thu đủ tiền phòng và phụ thu trả muộn lúc 10h"
                   },
                   "note": "Khách bàn giao phòng sạch sẽ"
                 }
@@ -2951,13 +2964,22 @@ class ManagerBookingTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success", is(true)))
                 .andExpect(jsonPath("$.data.status", is("CHECKED_OUT")))
-                .andExpect(jsonPath("$.data.collectedAtCheckout", is(1000000)))
+                .andExpect(jsonPath("$.data.lateCheckoutFee", is(150000)))
+                .andExpect(jsonPath("$.data.grandTotalPrice", is(1150000)))
+                .andExpect(jsonPath("$.data.collectedAtCheckout", is(1150000)))
                 .andExpect(jsonPath("$.data.outstandingAmount", is(0)));
 
         Booking updated = bookingRepository.findById(booking.getId()).orElseThrow();
-        org.junit.jupiter.api.Assertions.assertEquals(BookingStatus.CHECKED_OUT, updated.getStatus());
-        org.junit.jupiter.api.Assertions.assertTrue(updated.getNote() != null && updated.getNote().contains("Trả phòng muộn"));
-        org.junit.jupiter.api.Assertions.assertTrue(updated.getNote().contains("Khách bàn giao phòng sạch sẽ"));
+        assertEquals(BookingStatus.CHECKED_OUT, updated.getStatus());
+        assertEquals(150_000L, updated.getLateCheckoutFee());
+        assertTrue(updated.getNote() != null && updated.getNote().contains("Trả phòng muộn"));
+        assertTrue(updated.getNote().contains("Khách bàn giao phòng sạch sẽ"));
+
+        // 3. API chi tiết booking trả về lateCheckoutFee đã chốt
+        mockMvc.perform(get("/api/v1/manager/bookings/" + booking.getId())
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lateCheckoutFee", is(150000)));
     }
 
     @Test
@@ -2986,11 +3008,13 @@ class ManagerBookingTests {
                 .andExpect(jsonPath("$.success", is(false)))
                 .andExpect(jsonPath("$.error.code", is("ROOM_STILL_OCCUPIED")));
 
-        // 2. Manager tiến hành check-out muộn cho đơn cũ
+        // 2. Manager tiến hành check-out muộn cho đơn cũ (miễn phụ thu kèm lý do hợp lệ)
         String checkOutPayload = """
                 {
                   "usedBookingServiceIds": [],
                   "unusedBookingServiceIds": [],
+                  "lateCheckoutFee": 0,
+                  "lateCheckoutReason": "Khách quen, quản lý đồng ý miễn phụ thu trả muộn",
                   "payment": {
                     "amount": 1000000,
                     "method": "CASH"
@@ -3002,7 +3026,8 @@ class ManagerBookingTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(checkOutPayload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status", is("CHECKED_OUT")));
+                .andExpect(jsonPath("$.data.status", is("CHECKED_OUT")))
+                .andExpect(jsonPath("$.data.lateCheckoutFee", is(0)));
 
         // 3. Ngay sau khi đơn cũ check-out xong, check-in đơn mới thành công
         mockMvc.perform(post("/api/v1/manager/bookings/" + newBooking.getId() + "/check-in")
@@ -3012,6 +3037,181 @@ class ManagerBookingTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success", is(true)))
                 .andExpect(jsonPath("$.data.status", is("CHECKED_IN")));
+    }
+
+    @Test
+    @DisplayName("API-MGR-STAY-02: Chặn thu phụ thu khi đúng hạn (400 INVALID_LATE_CHECKOUT_FEE), bắt buộc lý do khi miễn/điều chỉnh phụ thu (400 LATE_CHECKOUT_REASON_REQUIRED)")
+    void checkOut_LateCheckoutFeeValidation_RequiresReasonOnWaiverAndRejectsFeeWhenOnTime() throws Exception {
+        LocalDate checkIn = LocalDate.now().minusDays(2);
+        LocalDate checkOut = LocalDate.now();
+        Booking booking = createSampleBooking(homestay1Id, room1, "HS-LFV-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900091", "Khách Kiểm Tra Phụ Thu", checkIn, checkOut, BookingStatus.CHECKED_IN);
+
+        // 1. Đúng hạn (07:30) nhưng cố truyền lateCheckoutFee > 0 → 400 INVALID_LATE_CHECKOUT_FEE
+        managerBookingService.setClock(Clock.fixed(
+                LocalDateTime.of(checkOut, LocalTime.of(7, 30)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
+                ZoneId.of("Asia/Ho_Chi_Minh")
+        ));
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/check-out")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "lateCheckoutFee": 100000,
+                                  "payment": { "amount": 1100000, "method": "CASH" }
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_LATE_CHECKOUT_FEE")));
+
+        // 2. Quá hạn lúc 10:00 (gợi ý 150k) nhưng miễn về 0 KHÔNG có lý do → 400 LATE_CHECKOUT_REASON_REQUIRED
+        managerBookingService.setClock(Clock.fixed(
+                LocalDateTime.of(checkOut, LocalTime.of(10, 0)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
+                ZoneId.of("Asia/Ho_Chi_Minh")
+        ));
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/check-out")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "lateCheckoutFee": 0,
+                                  "payment": { "amount": 1000000, "method": "CASH" }
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("LATE_CHECKOUT_REASON_REQUIRED")));
+
+        // 3. Điều chỉnh phụ thu xuống 50.000đ KÈM lý do hợp lệ → 200 OK và ghi log lý do vào note
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/check-out")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "lateCheckoutFee": 50000,
+                                  "lateCheckoutReason": "Thỏa thuận phụ thu nhẹ 50k do khách kẹt xe",
+                                  "payment": { "amount": 1050000, "method": "CASH" }
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("CHECKED_OUT")))
+                .andExpect(jsonPath("$.data.lateCheckoutFee", is(50000)))
+                .andExpect(jsonPath("$.data.grandTotalPrice", is(1050000)));
+
+        Booking updated = bookingRepository.findById(booking.getId()).orElseThrow();
+        assertEquals(50_000L, updated.getLateCheckoutFee());
+        assertTrue(updated.getNote() != null && updated.getNote().contains("Thỏa thuận phụ thu nhẹ 50k do khách kẹt xe"));
+    }
+
+    @Test
+    @DisplayName("API-MGR-STAY-03: Xem trước & gia hạn lưu trú cho đơn CHECKED_IN (kể cả khi quá 08:00), giữ nguyên đêm cũ & tiền cọc, chặn trùng lịch và ràng buộc trạng thái/ngày")
+    void extendStay_PreviewAndConfirm_AddsOnlyNewNightsAndBlocksConflicts() throws Exception {
+        // Dùng mốc ngày tương lai (+150 ngày) với clock cố định để tránh trùng lịch với dữ liệu mẫu hiện tại
+        LocalDate today = LocalDate.now().plusDays(150);
+        LocalDate checkIn = today.minusDays(2);
+        LocalDate oldCheckOut = today;
+        Booking booking = createSampleBooking(homestay1Id, room1, "HS-EXT-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900092", "Khách Gia Hạn Lưu Trú", checkIn, oldCheckOut, BookingStatus.CHECKED_IN);
+
+        // Giả lập lúc 10:00 sáng ngày trả phòng (đã quá 08:00 nhưng khách xin ở thêm 2 đêm)
+        managerBookingService.setClock(Clock.fixed(
+                LocalDateTime.of(today, LocalTime.of(10, 0)).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
+                ZoneId.of("Asia/Ho_Chi_Minh")
+        ));
+
+        LocalDate newCheckOut = today.plusDays(2);
+
+        // 1. Xem trước gia hạn (GET /extend-preview) → còn trống 2 đêm mới
+        String previewJson = mockMvc.perform(get("/api/v1/manager/bookings/" + booking.getId() + "/extend-preview")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .param("newCheckOutDate", newCheckOut.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.available", is(true)))
+                .andExpect(jsonPath("$.data.conflicts", hasSize(0)))
+                .andExpect(jsonPath("$.data.oldCheckOutDate", is(oldCheckOut.toString())))
+                .andExpect(jsonPath("$.data.newCheckOutDate", is(newCheckOut.toString())))
+                .andExpect(jsonPath("$.data.addedNights", is(2)))
+                .andExpect(jsonPath("$.data.totalNightsAfterExtend", is(4)))
+                .andExpect(jsonPath("$.data.addedRoomPrice", greaterThan(0)))
+                .andExpect(jsonPath("$.data.addedNightBreakdown", hasSize(2)))
+                .andReturn().getResponse().getContentAsString();
+        long expectedAddedPrice = objectMapper.readTree(previewJson).at("/data/addedRoomPrice").asLong();
+
+        // 2. Xác nhận gia hạn (POST /extend) → giữ nguyên cọc 300k & 2 đêm cũ, chỉ chèn thêm 2 đêm mới
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/extend")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "newCheckOutDate": "%s",
+                                  "note": "Khách xin ở thêm 2 đêm ngắm mây"
+                                }
+                                """.formatted(newCheckOut)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.status", is("CHECKED_IN")))
+                .andExpect(jsonPath("$.data.oldCheckOutDate", is(oldCheckOut.toString())))
+                .andExpect(jsonPath("$.data.newCheckOutDate", is(newCheckOut.toString())))
+                .andExpect(jsonPath("$.data.addedNights", is(2)))
+                .andExpect(jsonPath("$.data.totalNights", is(4)))
+                .andExpect(jsonPath("$.data.addedRoomPrice", is((int) expectedAddedPrice)))
+                .andExpect(jsonPath("$.data.roomTotalPrice", is((int) (1_000_000L + expectedAddedPrice))));
+
+        Booking extended = bookingRepository.findById(booking.getId()).orElseThrow();
+        assertEquals(newCheckOut, extended.getCheckOutDate());
+        assertEquals(300_000L, extended.getDepositAmount()); // Tiền cọc không đổi
+        assertEquals(1_000_000L + expectedAddedPrice, extended.getRoomTotalPrice());
+        assertTrue(extended.getNote() != null && extended.getNote().contains("Gia hạn lưu trú"));
+
+        List<BookingRoomNight> nights = bookingRoomNightRepository.findByBookingIdOrderByIdRoomIdAscIdStayDateAsc(booking.getId());
+        assertEquals(4, nights.size());
+        // Hai đêm cũ giữ nguyên đơn giá 500.000đ và rule "BASE"
+        assertEquals(500_000L, nights.get(0).getNightlyPrice());
+        assertEquals("BASE", nights.get(0).getAppliedRuleNameSnapshot());
+        assertEquals(500_000L, nights.get(1).getNightlyPrice());
+
+        // 3. Tạo đơn khác chặn đêm newCheckOut -> newCheckOut+1, kiểm tra preview trả available=false và POST trả 409 ROOM_NOT_AVAILABLE
+        createSampleBooking(homestay1Id, room1, "HS-BLK-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900093", "Khách Kế Tiếp", newCheckOut, newCheckOut.plusDays(1), BookingStatus.CONFIRMED);
+
+        mockMvc.perform(get("/api/v1/manager/bookings/" + booking.getId() + "/extend-preview")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .param("newCheckOutDate", newCheckOut.plusDays(1).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.available", is(false)))
+                .andExpect(jsonPath("$.data.conflicts", hasSize(greaterThanOrEqualTo(1))));
+
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/extend")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newCheckOutDate\":\"" + newCheckOut.plusDays(1) + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("ROOM_NOT_AVAILABLE")));
+
+        // 4. Ngày không hợp lệ (<= checkOutDate hiện tại) → 400 INVALID_DATE_RANGE; vượt max_nights → 400 MAX_NIGHTS_EXCEEDED
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/extend")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newCheckOutDate\":\"" + newCheckOut + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_DATE_RANGE")));
+
+        mockMvc.perform(post("/api/v1/manager/bookings/" + booking.getId() + "/extend")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newCheckOutDate\":\"" + today.plusDays(40) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("MAX_NIGHTS_EXCEEDED")));
+
+        // 5. Đơn không ở trạng thái CHECKED_IN (CONFIRMED) → 409 BOOKING_STATE_CONFLICT
+        Booking confirmedBooking = createSampleBooking(homestay1Id, room1, "HS-CNF-" + UUID.randomUUID().toString().substring(0, 4),
+                "0988900094", "Khách Chưa CheckIn", today.plusDays(10), today.plusDays(12), BookingStatus.CONFIRMED);
+        mockMvc.perform(post("/api/v1/manager/bookings/" + confirmedBooking.getId() + "/extend")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newCheckOutDate\":\"" + today.plusDays(13) + "\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("BOOKING_STATE_CONFLICT")));
     }
 
     @Test
