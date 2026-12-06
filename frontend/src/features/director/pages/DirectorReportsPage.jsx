@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { getDirectorHomestaysApi, getDirectorReportOverviewApi } from '../api';
+import DirectorFinanceReportView from '../components/DirectorFinanceReportView';
 import {
   CARD_CLASS,
   DeltaBadge,
@@ -47,7 +48,7 @@ const REPORT_TABS = [
     label: 'Tài chính toàn công ty',
     apiCode: 'API-REPORT-DIR-02',
     icon: Wallet,
-    ready: false,
+    ready: true,
   },
   {
     key: 'occupancy',
@@ -93,7 +94,12 @@ export function DirectorReportsPage() {
   const [report, setReport] = useState(null);
   const [prevReport, setPrevReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [financeLoading, setFinanceLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const handleFinanceLoadingChange = useCallback((isBusy) => {
+    setFinanceLoading(isBusy);
+  }, []);
 
   const handleTabChange = (nextTab) => {
     const next = new URLSearchParams(searchParams);
@@ -225,6 +231,9 @@ export function DirectorReportsPage() {
       : 0;
 
   const selectedTabMeta = REPORT_TABS.find((t) => t.key === activeReportTab) || REPORT_TABS[0];
+  const isCurrentTabBusy =
+    (activeReportTab === 'overview' && loading) ||
+    (activeReportTab === 'finance' && financeLoading);
 
   return (
     <div className="mx-auto max-w-[1500px] space-y-5 pb-10">
@@ -256,10 +265,10 @@ export function DirectorReportsPage() {
             <button
               type="button"
               onClick={() => setReloadKey((v) => v + 1)}
-              disabled={loading}
+              disabled={isCurrentTabBusy}
               className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-4 text-sm font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] disabled:opacity-50 cursor-pointer"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <RefreshCw className={`h-4 w-4 ${isCurrentTabBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span>Làm mới</span>
             </button>
           )}
@@ -305,14 +314,16 @@ export function DirectorReportsPage() {
       </nav>
 
       {/* ── Nội dung tab ── */}
-      {activeReportTab !== 'overview' ? (
+      {activeReportTab === 'finance' ? (
+        <DirectorFinanceReportView
+          reloadKey={reloadKey}
+          homestayOptions={homestayOptions}
+          onLoadingChange={handleFinanceLoadingChange}
+        />
+      ) : activeReportTab !== 'overview' ? (
         <section className={`${CARD_CLASS} px-6 py-14 text-center space-y-3`}>
           <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[var(--color-surface-soft)] text-[var(--color-muted)]">
-            {activeReportTab === 'finance' ? (
-              <Wallet className="h-6 w-6" aria-hidden="true" />
-            ) : (
-              <PieChart className="h-6 w-6" aria-hidden="true" />
-            )}
+            <PieChart className="h-6 w-6" aria-hidden="true" />
           </div>
           <h2 className="text-base font-bold text-[var(--color-ink)]">{selectedTabMeta.label}</h2>
           <p className="mx-auto max-w-md text-sm text-[var(--color-muted)]">

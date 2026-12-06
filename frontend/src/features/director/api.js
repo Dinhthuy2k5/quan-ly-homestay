@@ -209,3 +209,24 @@ export async function getDirectorReportOverviewApi({
   const res = await apiClient.get('/director/reports/overview', { params, signal });
   return res.data?.data || null;
 }
+
+/**
+ * API-REPORT-DIR-02 (GET): Báo cáo tài chính toàn công ty theo kỳ [fromDate, toDate],
+ * hỗ trợ lọc tùy chọn theo homestayId và categoryId.
+ */
+export async function getDirectorReportFinanceApi({
+  fromDate,
+  toDate,
+  homestayId,
+  categoryId,
+  signal,
+} = {}) {
+  const params = {};
+  if (fromDate) params.fromDate = fromDate;
+  if (toDate) params.toDate = toDate;
+  if (homestayId) params.homestayId = Number(homestayId);
+  if (categoryId) params.categoryId = Number(categoryId);
+
+  const res = await apiClient.get('/director/reports/finance', { params, signal });
+  return res.data?.data || null;
+}

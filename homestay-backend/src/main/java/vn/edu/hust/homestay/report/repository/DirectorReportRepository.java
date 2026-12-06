@@ -6,6 +6,7 @@ import org.springframework.data.repository.query.Param;
 import vn.edu.hust.homestay.booking.entity.Booking;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 
@@ -76,5 +77,137 @@ public interface DirectorReportRepository extends Repository<Booking, Long> {
             @Param("homestayId") Long homestayId,
             @Param("reportableStatuses") Collection<String> reportableStatuses,
             @Param("occupiedStatuses") Collection<String> occupiedStatuses
+    );
+
+    /**
+     * API-REPORT-DIR-02 (Phần 1 - Tài chính theo từng cơ sở):
+     * Kết hợp dòng thu đã xác nhận (payments.status = 'CONFIRMED') theo mốc confirmed_at (UTC)
+     * và chi phí hiệu lực (expenses.cancelled_at IS NULL) theo expense_date.
+     * LEFT JOIN từ bảng homestays để hiển thị đủ mọi cơ sở trong phạm vi, kể cả cơ sở chưa phát sinh thu/chi.
+     */
+    @Query(value = """
+            SELECT h.id AS homestayId,
+                   h.name AS name,
+                   h.status AS status,
+                   COALESCE(pay.grossReceipts, 0) AS grossReceipts,
+                   COALESCE(pay.depositReceipts, 0) AS depositReceipts,
+                   COALESCE(pay.settlementReceipts, 0) AS settlementReceipts,
+                   COALESCE(pay.refunds, 0) AS refunds,
+                   COALESCE(pay.receiptCount, 0) AS receiptCount,
+                   COALESCE(pay.refundCount, 0) AS refundCount,
+                   COALESCE(exp.totalExpense, 0) AS expense,
+                   COALESCE(exp.expenseCount, 0) AS expenseCount
+            FROM homestays h
+            LEFT JOIN (
+                SELECT p.homestay_id,
+                       COALESCE(SUM(CASE WHEN p.type IN ('DEPOSIT', 'PAYMENT') THEN p.amount ELSE 0 END), 0) AS grossReceipts,
+                       COALESCE(SUM(CASE WHEN p.type = 'DEPOSIT' THEN p.amount ELSE 0 END), 0) AS depositReceipts,
+                       COALESCE(SUM(CASE WHEN p.type = 'PAYMENT' THEN p.amount ELSE 0 END), 0) AS settlementReceipts,
+                       COALESCE(SUM(CASE WHEN p.type = 'REFUND' THEN p.amount ELSE 0 END), 0) AS refunds,
+                       COALESCE(SUM(CASE WHEN p.type IN ('DEPOSIT', 'PAYMENT') THEN 1 ELSE 0 END), 0) AS receiptCount,
+                       COALESCE(SUM(CASE WHEN p.type = 'REFUND' THEN 1 ELSE 0 END), 0) AS refundCount
+                FROM payments p
+                WHERE p.status = 'CONFIRMED'
+                  AND p.confirmed_at >= :confirmedFromUtc
+                  AND p.confirmed_at < :confirmedToExclusiveUtc
+                  AND (:homestayId IS NULL OR p.homestay_id = :homestayId)
+                GROUP BY p.homestay_id
+            ) pay ON pay.homestay_id = h.id
+            LEFT JOIN (
+                SELECT e.homestay_id,
+                       COALESCE(SUM(e.amount), 0) AS totalExpense,
+                       COUNT(*) AS expenseCount
+                FROM expenses e
+                WHERE e.cancelled_at IS NULL
+                  AND e.expense_date BETWEEN :fromDate AND :toDate
+                  AND (:homestayId IS NULL OR e.homestay_id = :homestayId)
+                  AND (:categoryId IS NULL OR e.category_id = :categoryId)
+                GROUP BY e.homestay_id
+            ) exp ON exp.homestay_id = h.id
+            WHERE (:homestayId IS NULL OR h.id = :homestayId)
+            ORDER BY ((COALESCE(pay.grossReceipts, 0) - COALESCE(pay.refunds, 0)) - COALESCE(exp.totalExpense, 0)) DESC,
+                     (COALESCE(pay.grossReceipts, 0) - COALESCE(pay.refunds, 0)) DESC,
+                     h.name ASC
+            """, nativeQuery = true)
+    List<DirectorFinanceHomestayProjection> getFinanceByHomestay(
+            @Param("confirmedFromUtc") LocalDateTime confirmedFromUtc,
+            @Param("confirmedToExclusiveUtc") LocalDateTime confirmedToExclusiveUtc,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("homestayId") Long homestayId,
+            @Param("categoryId") Long categoryId
+    );
+
+    /**
+     * API-REPORT-DIR-02 (Phần 2 - Dòng thu & hoàn tiền theo phương thức thanh toán).
+     */
+    @Query(value = """
+            SELECT p.method AS paymentMethod,
+                   COALESCE(SUM(CASE WHEN p.type IN ('DEPOSIT', 'PAYMENT') THEN p.amount ELSE 0 END), 0) AS grossReceipts,
+                   COALESCE(SUM(CASE WHEN p.type = 'DEPOSIT' THEN p.amount ELSE 0 END), 0) AS depositReceipts,
+                   COALESCE(SUM(CASE WHEN p.type = 'PAYMENT' THEN p.amount ELSE 0 END), 0) AS settlementReceipts,
+                   COALESCE(SUM(CASE WHEN p.type = 'REFUND' THEN p.amount ELSE 0 END), 0) AS refunds,
+                   COALESCE(SUM(CASE WHEN p.type IN ('DEPOSIT', 'PAYMENT') THEN 1 ELSE 0 END), 0) AS receiptCount,
+                   COALESCE(SUM(CASE WHEN p.type = 'REFUND' THEN 1 ELSE 0 END), 0) AS refundCount
+            FROM payments p
+            WHERE p.status = 'CONFIRMED'
+              AND p.confirmed_at >= :confirmedFromUtc
+              AND p.confirmed_at < :confirmedToExclusiveUtc
+              AND (:homestayId IS NULL OR p.homestay_id = :homestayId)
+            GROUP BY p.method
+            ORDER BY FIELD(p.method, 'CASH', 'BANK_TRANSFER', 'VNPAY'), p.method ASC
+            """, nativeQuery = true)
+    List<ManagerFinancePaymentMethodProjection> getFinanceReceiptsByPaymentMethod(
+            @Param("confirmedFromUtc") LocalDateTime confirmedFromUtc,
+            @Param("confirmedToExclusiveUtc") LocalDateTime confirmedToExclusiveUtc,
+            @Param("homestayId") Long homestayId
+    );
+
+    /**
+     * API-REPORT-DIR-02 (Phần 3a - Chi phí theo danh mục cấp toàn công ty):
+     * Gom theo tên danh mục chuẩn hóa giữa các cơ sở (trả categoryId = NULL).
+     */
+    @Query(value = """
+            SELECT NULL AS categoryId,
+                   MIN(TRIM(c.name)) AS categoryName,
+                   COALESCE(SUM(e.amount), 0) AS totalAmount,
+                   COUNT(*) AS expenseCount
+            FROM expenses e
+            JOIN expense_categories c
+              ON c.id = e.category_id AND c.homestay_id = e.homestay_id
+            WHERE e.cancelled_at IS NULL
+              AND e.expense_date BETWEEN :fromDate AND :toDate
+            GROUP BY LOWER(TRIM(c.name))
+            ORDER BY totalAmount DESC, categoryName ASC
+            """, nativeQuery = true)
+    List<ManagerFinanceExpenseCategoryProjection> getFinanceExpensesByCategoryCompanyWide(
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate
+    );
+
+    /**
+     * API-REPORT-DIR-02 (Phần 3b - Chi phí theo danh mục khi lọc theo homestayId hoặc categoryId):
+     * Giữ nguyên categoryId thực tế của từng danh mục trong cơ sở.
+     */
+    @Query(value = """
+            SELECT e.category_id AS categoryId,
+                   c.name AS categoryName,
+                   COALESCE(SUM(e.amount), 0) AS totalAmount,
+                   COUNT(*) AS expenseCount
+            FROM expenses e
+            JOIN expense_categories c
+              ON c.id = e.category_id AND c.homestay_id = e.homestay_id
+            WHERE e.cancelled_at IS NULL
+              AND e.expense_date BETWEEN :fromDate AND :toDate
+              AND (:homestayId IS NULL OR e.homestay_id = :homestayId)
+              AND (:categoryId IS NULL OR e.category_id = :categoryId)
+            GROUP BY e.category_id, c.name
+            ORDER BY totalAmount DESC, c.name ASC
+            """, nativeQuery = true)
+    List<ManagerFinanceExpenseCategoryProjection> getFinanceExpensesByCategoryScoped(
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("homestayId") Long homestayId,
+            @Param("categoryId") Long categoryId
     );
 }

@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import vn.edu.hust.homestay.common.response.ApiResponse;
+import vn.edu.hust.homestay.report.dto.DirectorReportFinanceResponse;
 import vn.edu.hust.homestay.report.dto.DirectorReportOverviewResponse;
 import vn.edu.hust.homestay.report.service.DirectorReportService;
 
@@ -46,6 +47,26 @@ public class DirectorReportController {
                 parseDate(fromDate),
                 parseDate(toDate),
                 parseOptionalId(homestayId, "INVALID_HOMESTAY_ID", "homestayId phải là số nguyên hợp lệ")
+        )));
+    }
+
+    /**
+     * API-REPORT-DIR-02: Báo cáo tài chính toàn công ty theo khoảng ngày [fromDate, toDate].
+     * Hỗ trợ lọc tùy chọn theo cơ sở (homestayId) và danh mục chi phí (categoryId).
+     */
+    @GetMapping("/finance")
+    @Operation(summary = "API-REPORT-DIR-02: Báo cáo tài chính toàn công ty")
+    public ResponseEntity<ApiResponse<DirectorReportFinanceResponse>> getFinance(
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String homestayId,
+            @RequestParam(required = false) String categoryId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(directorReportService.getFinanceReport(
+                parseDate(fromDate),
+                parseDate(toDate),
+                parseOptionalId(homestayId, "INVALID_HOMESTAY_ID", "homestayId phải là số nguyên hợp lệ"),
+                parseOptionalId(categoryId, "INVALID_CATEGORY_ID", "categoryId phải là số nguyên hợp lệ")
         )));
     }
 

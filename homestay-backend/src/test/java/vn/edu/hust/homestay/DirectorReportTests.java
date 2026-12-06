@@ -25,9 +25,15 @@ import vn.edu.hust.homestay.booking.entity.BookingRoomNight;
 import vn.edu.hust.homestay.booking.repository.BookingRepository;
 import vn.edu.hust.homestay.booking.repository.BookingRoomNightRepository;
 import vn.edu.hust.homestay.booking.repository.BookingRoomRepository;
+import vn.edu.hust.homestay.expense.entity.Expense;
+import vn.edu.hust.homestay.expense.entity.ExpenseCategory;
+import vn.edu.hust.homestay.expense.repository.ExpenseCategoryRepository;
+import vn.edu.hust.homestay.expense.repository.ExpenseRepository;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.entity.Homestay.HomestayStatus;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
+import vn.edu.hust.homestay.payment.entity.Payment;
+import vn.edu.hust.homestay.payment.repository.PaymentRepository;
 import vn.edu.hust.homestay.room.entity.Room;
 import vn.edu.hust.homestay.room.entity.Room.RoomStatus;
 import vn.edu.hust.homestay.room.repository.RoomRepository;
@@ -68,6 +74,9 @@ class DirectorReportTests {
     @Autowired private BookingRepository bookingRepository;
     @Autowired private BookingRoomRepository bookingRoomRepository;
     @Autowired private BookingRoomNightRepository bookingRoomNightRepository;
+    @Autowired private PaymentRepository paymentRepository;
+    @Autowired private ExpenseRepository expenseRepository;
+    @Autowired private ExpenseCategoryRepository expenseCategoryRepository;
     @Autowired private JwtService jwtService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -294,6 +303,239 @@ class DirectorReportTests {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    @DisplayName("API-REPORT-DIR-02: tổng hợp thu/chi/lợi nhuận, gộp danh mục toàn công ty, breakdown đầy đủ và khớp MGR-02")
+    void financeAggregatesCompanyWideBreakdownsAndReconcilesWithManagerReport() throws Exception {
+        List<Room> maiChauRooms = roomRepository.findByHomestayIdAndStatus(
+                maiChauManager.getHomestayId(), RoomStatus.ACTIVE);
+        List<Room> mocChauRooms = roomRepository.findByHomestayIdAndStatus(
+                mocChauManager.getHomestayId(), RoomStatus.ACTIVE);
+        assertTrue(!maiChauRooms.isEmpty() && !mocChauRooms.isEmpty());
+
+        LocalDate fromDate = LocalDate.of(2047, 6, 10);
+        LocalDate toDate = LocalDate.of(2047, 6, 12);
+
+        Booking mcBooking = createBookingWithNights(maiChauManager, maiChauRooms.get(0),
+                BookingStatus.CHECKED_OUT, fromDate, toDate);
+        Booking mchBooking = createBookingWithNights(mocChauManager, mocChauRooms.get(0),
+                BookingStatus.CONFIRMED, fromDate, toDate);
+
+        // Ranh giới múi giờ Việt Nam (+07:00):
+        // 2047-06-09T17:30:00Z = 2047-06-10 00:30 GMT+7 -> THUỘC kỳ
+        // 2047-06-12T17:00:00Z = 2047-06-13 00:00 GMT+7 -> NGOÀI kỳ
+        LocalDateTime inPeriodStartUtc = LocalDateTime.of(2047, 6, 9, 17, 30, 0);
+        LocalDateTime inPeriodMidUtc = LocalDateTime.of(2047, 6, 11, 5, 0, 0);
+        LocalDateTime outOfPeriodUtc = LocalDateTime.of(2047, 6, 12, 17, 0, 0);
+
+        // Mai Châu: thu 1.000.000 (300k DEPOSIT VNPAY + 700k PAYMENT CASH), hoàn 100k BANK_TRANSFER => revenue = 900k
+        createPayment(maiChauManager, mcBooking, Payment.PaymentType.DEPOSIT, 300_000L,
+                Payment.PaymentMethod.VNPAY, Payment.PaymentStatus.CONFIRMED, inPeriodStartUtc);
+        createPayment(maiChauManager, mcBooking, Payment.PaymentType.PAYMENT, 700_000L,
+                Payment.PaymentMethod.CASH, Payment.PaymentStatus.CONFIRMED, inPeriodMidUtc);
+        createPayment(maiChauManager, mcBooking, Payment.PaymentType.REFUND, 100_000L,
+                Payment.PaymentMethod.BANK_TRANSFER, Payment.PaymentStatus.CONFIRMED, inPeriodMidUtc);
+        // Giao dịch không được tính: PENDING, REJECTED và giao dịch ngoài kỳ
+        createPayment(maiChauManager, mcBooking, Payment.PaymentType.PAYMENT, 500_000L,
+                Payment.PaymentMethod.CASH, Payment.PaymentStatus.PENDING, null);
+        createPayment(maiChauManager, mcBooking, Payment.PaymentType.DEPOSIT, 400_000L,
+                Payment.PaymentMethod.BANK_TRANSFER, Payment.PaymentStatus.REJECTED, null);
+        createPayment(maiChauManager, mcBooking, Payment.PaymentType.PAYMENT, 999_000L,
+                Payment.PaymentMethod.CASH, Payment.PaymentStatus.CONFIRMED, outOfPeriodUtc);
+
+        // Mộc Châu: thu 500.000 (DEPOSIT BANK_TRANSFER) => revenue = 500k
+        createPayment(mocChauManager, mchBooking, Payment.PaymentType.DEPOSIT, 500_000L,
+                Payment.PaymentMethod.BANK_TRANSFER, Payment.PaymentStatus.CONFIRMED, inPeriodMidUtc);
+
+        // Chi phí: cùng tên danh mục "Điện nước Test" ở cả 2 cơ sở -> phải gộp thành 1 dòng ở cấp toàn công ty
+        String sharedCatName = "Điện nước Test " + UUID.randomUUID().toString().substring(0, 5);
+        ExpenseCategory mcUtilCat = createExpenseCategory(maiChauManager.getHomestayId(), sharedCatName);
+        ExpenseCategory mchUtilCat = createExpenseCategory(mocChauManager.getHomestayId(), "  " + sharedCatName.toLowerCase() + " ");
+        ExpenseCategory mcMaintCat = createExpenseCategory(maiChauManager.getHomestayId(),
+                "Bảo trì Test " + UUID.randomUUID().toString().substring(0, 5));
+
+        // Mai Châu chi: 200k (INVOICE, BANK_TRANSFER) + 150k (RECEIPT, CASH) = 350k (bỏ qua 80k đã hủy)
+        createExpense(maiChauManager, mcUtilCat, 200_000L, fromDate,
+                Expense.DocumentType.INVOICE, Expense.PaymentMethod.BANK_TRANSFER, false);
+        createExpense(maiChauManager, mcMaintCat, 150_000L, toDate,
+                Expense.DocumentType.RECEIPT, Expense.PaymentMethod.CASH, false);
+        createExpense(maiChauManager, mcMaintCat, 80_000L, fromDate,
+                Expense.DocumentType.RECEIPT, Expense.PaymentMethod.CASH, true);
+
+        // Mộc Châu chi: 100k (BANK_TRANSFER_CONFIRMATION, CARD) = 100k
+        createExpense(mocChauManager, mchUtilCat, 100_000L, fromDate.plusDays(1),
+                Expense.DocumentType.BANK_TRANSFER_CONFIRMATION, Expense.PaymentMethod.CARD, false);
+
+        // Tổng kỳ vọng toàn công ty:
+        // grossReceipts = 1.500.000, depositReceipts = 800.000, settlementReceipts = 700.000, refunds = 100.000
+        // revenue = 1.400.000, expense = 450.000, profit = 950.000, profitMarginPercent = 67.9%
+        MvcResult dirResult = mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.fromDate", is(fromDate.toString())))
+                .andExpect(jsonPath("$.data.toDate", is(toDate.toString())))
+                .andExpect(jsonPath("$.data.homestayId", nullValue()))
+                .andExpect(jsonPath("$.data.categoryId", nullValue()))
+                .andExpect(jsonPath("$.data.grossReceipts", is(1_500_000)))
+                .andExpect(jsonPath("$.data.depositReceipts", is(800_000)))
+                .andExpect(jsonPath("$.data.settlementReceipts", is(700_000)))
+                .andExpect(jsonPath("$.data.refunds", is(100_000)))
+                .andExpect(jsonPath("$.data.revenue", is(1_400_000)))
+                .andExpect(jsonPath("$.data.expense", is(450_000)))
+                .andExpect(jsonPath("$.data.profit", is(950_000)))
+                .andExpect(jsonPath("$.data.profitMarginPercent", is(67.9)))
+                .andExpect(jsonPath("$.data.receiptCount", is(3)))
+                .andExpect(jsonPath("$.data.refundCount", is(1)))
+                .andExpect(jsonPath("$.data.expenseCount", is(3)))
+                .andExpect(jsonPath("$.data.expensesByCategory", hasSize(2)))
+                .andExpect(jsonPath("$.data.expensesByCategory[0].categoryId", nullValue()))
+                .andExpect(jsonPath("$.data.expensesByCategory[0].totalAmount", is(300_000)))
+                .andExpect(jsonPath("$.data.expensesByCategory[0].expenseCount", is(2)))
+                .andExpect(jsonPath("$.data.receiptsByPaymentMethod", hasSize(3)))
+                .andReturn();
+
+        JsonNode data = objectMapper.readTree(dirResult.getResponse().getContentAsString()).path("data");
+
+        // Kiểm tra tổng các bảng phân tích khớp tuyệt đối số tổng toàn công ty
+        long sumByHsRevenue = 0L;
+        long sumByHsExpense = 0L;
+        long sumByHsProfit = 0L;
+        JsonNode maiChauDirItem = null;
+        for (JsonNode hs : data.path("byHomestay")) {
+            sumByHsRevenue += hs.path("revenue").asLong();
+            sumByHsExpense += hs.path("expense").asLong();
+            sumByHsProfit += hs.path("profit").asLong();
+            if (hs.path("homestayId").asLong() == maiChauManager.getHomestayId()) {
+                maiChauDirItem = hs;
+            }
+        }
+        assertEquals(1_400_000L, sumByHsRevenue);
+        assertEquals(450_000L, sumByHsExpense);
+        assertEquals(950_000L, sumByHsProfit);
+        assertNotNull(maiChauDirItem);
+
+        long sumReceiptNet = 0L;
+        for (JsonNode item : data.path("receiptsByPaymentMethod")) {
+            sumReceiptNet += item.path("netRevenue").asLong();
+        }
+        assertEquals(1_400_000L, sumReceiptNet);
+
+        // Đối soát trực tiếp với API-REPORT-MGR-02 của Mai Châu trên cùng kỳ
+        MvcResult mgrResult = mockMvc.perform(get("/api/v1/manager/reports/finance")
+                        .header("Authorization", "Bearer " + maiChauManagerToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString()))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode mgrData = objectMapper.readTree(mgrResult.getResponse().getContentAsString()).path("data");
+        assertEquals(mgrData.path("grossReceipts").asLong(), maiChauDirItem.path("grossReceipts").asLong());
+        assertEquals(mgrData.path("refunds").asLong(), maiChauDirItem.path("refunds").asLong());
+        assertEquals(mgrData.path("revenue").asLong(), maiChauDirItem.path("revenue").asLong());
+        assertEquals(mgrData.path("expense").asLong(), maiChauDirItem.path("expense").asLong());
+        assertEquals(mgrData.path("profit").asLong(), maiChauDirItem.path("profit").asLong());
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-02: hỗ trợ lọc theo homestayId và categoryId (giữ nguyên categoryId thực tế)")
+    void financeSupportsHomestayAndCategoryFilters() throws Exception {
+        LocalDate fromDate = LocalDate.of(2047, 7, 1);
+        LocalDate toDate = LocalDate.of(2047, 7, 5);
+        long maiChauId = maiChauManager.getHomestayId();
+
+        ExpenseCategory catA = createExpenseCategory(maiChauId, "Vật tư A " + UUID.randomUUID().toString().substring(0, 5));
+        ExpenseCategory catB = createExpenseCategory(maiChauId, "Vật tư B " + UUID.randomUUID().toString().substring(0, 5));
+        createExpense(maiChauManager, catA, 250_000L, fromDate,
+                Expense.DocumentType.INVOICE, Expense.PaymentMethod.BANK_TRANSFER, false);
+        createExpense(maiChauManager, catB, 100_000L, toDate,
+                Expense.DocumentType.RECEIPT, Expense.PaymentMethod.CASH, false);
+
+        // Lọc theo homestayId -> trả đủ 2 danh mục kèm categoryId thực tế
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString())
+                        .param("homestayId", String.valueOf(maiChauId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.homestayId", is((int) maiChauId)))
+                .andExpect(jsonPath("$.data.expense", is(350_000)))
+                .andExpect(jsonPath("$.data.byHomestay", hasSize(1)))
+                .andExpect(jsonPath("$.data.expensesByCategory", hasSize(2)))
+                .andExpect(jsonPath("$.data.expensesByCategory[0].categoryId", is(catA.getId().intValue())));
+
+        // Lọc kết hợp homestayId + categoryId -> chỉ còn chi phí của catA
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString())
+                        .param("homestayId", String.valueOf(maiChauId))
+                        .param("categoryId", String.valueOf(catA.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.homestayId", is((int) maiChauId)))
+                .andExpect(jsonPath("$.data.categoryId", is(catA.getId().intValue())))
+                .andExpect(jsonPath("$.data.expense", is(250_000)))
+                .andExpect(jsonPath("$.data.expenseCount", is(1)))
+                .andExpect(jsonPath("$.data.expensesByCategory", hasSize(1)))
+                .andExpect(jsonPath("$.data.expensesByCategory[0].categoryId", is(catA.getId().intValue())));
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-02: kiểm tra biên lỗi tham số và phân quyền DIRECTOR")
+    void financeValidatesParamsAndEnforcesRbac() throws Exception {
+        ExpenseCategory mocChauCat = createExpenseCategory(
+                mocChauManager.getHomestayId(), "Mộc Châu Cat " + UUID.randomUUID().toString().substring(0, 5));
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", "2047-06-15")
+                        .param("toDate", "2047-06-10"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_DATE_RANGE")));
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_HOMESTAY_ID")));
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", "999999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("HOMESTAY_NOT_FOUND")));
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("categoryId", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_CATEGORY_ID")));
+
+        // Danh mục thuộc Mộc Châu nhưng lọc trên homestayId = Mai Châu -> 404 EXPENSE_CATEGORY_NOT_FOUND
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("homestayId", String.valueOf(maiChauManager.getHomestayId()))
+                        .param("categoryId", String.valueOf(mocChauCat.getId())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("EXPENSE_CATEGORY_NOT_FOUND")));
+
+        // RBAC
+        mockMvc.perform(get("/api/v1/director/reports/finance"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + maiChauManagerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/director/reports/finance")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+    }
+
     private User createTempUser(String prefix, Role role, UserStatus status) {
         User user = new User();
         user.setEmail(prefix + "-" + UUID.randomUUID() + "@homestay.test");
@@ -337,5 +579,69 @@ class DirectorReportTests {
                     room.getId(), stayDate, saved.getId(), room.getHomestayId(), 200_000L, "BASE"));
         }
         return saved;
+    }
+
+    private Payment createPayment(
+            User actor,
+            Booking booking,
+            Payment.PaymentType type,
+            long amount,
+            Payment.PaymentMethod method,
+            Payment.PaymentStatus status,
+            LocalDateTime confirmedAtUtc
+    ) {
+        Payment payment = new Payment();
+        payment.setBookingId(booking.getId());
+        payment.setHomestayId(booking.getHomestayId());
+        payment.setType(type);
+        payment.setAmount(amount);
+        payment.setMethod(method);
+        payment.setStatus(status);
+        payment.setCreatedBy(actor.getId());
+        if (status == Payment.PaymentStatus.CONFIRMED) {
+            payment.setConfirmedBy(actor.getId());
+            payment.setConfirmedAt(confirmedAtUtc);
+            if (method == Payment.PaymentMethod.VNPAY) {
+                payment.setProviderOrderId("VNP-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+                payment.setProviderTransId("TR-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10));
+            }
+        } else if (status == Payment.PaymentStatus.REJECTED) {
+            payment.setRejectionReason("Rejected in director finance test");
+        }
+        return paymentRepository.saveAndFlush(payment);
+    }
+
+    private ExpenseCategory createExpenseCategory(Long homestayId, String name) {
+        ExpenseCategory category = new ExpenseCategory();
+        category.setHomestayId(homestayId);
+        category.setName(name);
+        return expenseCategoryRepository.saveAndFlush(category);
+    }
+
+    private Expense createExpense(
+            User actor,
+            ExpenseCategory category,
+            long amount,
+            LocalDate expenseDate,
+            Expense.DocumentType documentType,
+            Expense.PaymentMethod paymentMethod,
+            boolean cancelled
+    ) {
+        Expense expense = new Expense();
+        expense.setHomestayId(category.getHomestayId());
+        expense.setCategoryId(category.getId());
+        expense.setAmount(amount);
+        expense.setExpenseDate(expenseDate);
+        expense.setDescription("Director finance report test");
+        expense.setDocumentType(documentType);
+        expense.setPaymentMethod(paymentMethod);
+        expense.setProofUrl("/uploads/expenses/test-proof.jpg");
+        expense.setCreatedBy(actor.getId());
+        if (cancelled) {
+            expense.setCancelledAt(LocalDateTime.now(ZoneOffset.UTC));
+            expense.setCancelledBy(actor.getId());
+            expense.setCancellationReason("Cancelled in test");
+        }
+        return expenseRepository.saveAndFlush(expense);
     }
 }
