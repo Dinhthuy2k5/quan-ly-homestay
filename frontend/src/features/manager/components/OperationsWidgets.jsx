@@ -2,13 +2,11 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
-  BedDouble,
   BellRing,
   CalendarClock,
   CheckCircle2,
   ChevronRight,
   Clock,
-  Lock,
   LogIn,
   LogOut,
   Minus,
@@ -620,25 +618,19 @@ export function OperationalScheduleCard({
   );
 }
 
-// ─── Right Column: Cần xử lý ngay + Phân bổ quỹ phòng ─────────────────────────
+// ─── Right Column: Cần xử lý ngay ─────────────────────────────────────────────
 
 export function ActionQueueAndRoomsPanel({
   pendingApproval,
   pendingDepositCount,
   todayArrivalsCount,
   todayDeparturesCount,
-  roomStats,
   todayStr,
   loading,
 }) {
   const approvalCount = pendingApproval.total;
   const totalUrgent =
     approvalCount + pendingDepositCount + todayArrivalsCount + todayDeparturesCount;
-
-  const totalRooms = roomStats.active + roomStats.locked + roomStats.inactive;
-  const activePct = totalRooms > 0 ? (roomStats.active / totalRooms) * 100 : 0;
-  const lockedPct = totalRooms > 0 ? (roomStats.locked / totalRooms) * 100 : 0;
-  const inactivePct = totalRooms > 0 ? (roomStats.inactive / totalRooms) * 100 : 0;
 
   return (
     <div className="flex flex-col gap-5">
@@ -785,142 +777,6 @@ export function ActionQueueAndRoomsPanel({
             </div>
           </div>
         )}
-      </section>
-
-      {/* 2. Room Status Distribution */}
-      <section aria-labelledby="room-status-heading" className={`${CARD_CLASS} p-5 sm:p-6`}>
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
-              Quỹ phòng hiện tại
-            </span>
-            <h2 id="room-status-heading" className="mt-0.5 text-lg font-bold text-[var(--color-ink)]">
-              Phân bổ trạng thái phòng
-            </h2>
-          </div>
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-700">
-            <BedDouble className="h-4 w-4" aria-hidden="true" />
-          </span>
-        </div>
-
-        {loading ? (
-          <div className="mt-4 space-y-3">
-            <div className="h-3 w-full animate-pulse rounded-full bg-[var(--color-surface-soft)]" />
-            <div className="grid grid-cols-3 gap-2">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="h-14 animate-pulse rounded-xl bg-[var(--color-surface-soft)]" />
-              ))}
-            </div>
-          </div>
-        ) : totalRooms === 0 ? (
-          <p className="mt-4 rounded-xl bg-[var(--color-surface-soft)] p-4 text-center text-xs text-[var(--color-muted)]">
-            Cơ sở chưa có phòng nào được tạo.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-4">
-            {/* Stacked Bar */}
-            <div>
-              <div className="mb-1.5 flex items-baseline justify-between text-xs">
-                <span className="font-semibold text-[var(--color-body)]">
-                  {NUM_FORMAT.format(roomStats.active)}/{NUM_FORMAT.format(totalRooms)} phòng sẵn sàng nhận đặt
-                </span>
-                <span className="font-bold tabular-nums text-[var(--color-ink)]">
-                  {DEC_FORMAT.format(activePct)}%
-                </span>
-              </div>
-              <div
-                className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-soft)]"
-                role="img"
-                aria-label={`Phân bổ phòng: ${roomStats.active} đang nhận đặt, ${roomStats.locked} tạm khóa, ${roomStats.inactive} ngừng khai thác`}
-              >
-                {activePct > 0 && (
-                  <div
-                    className="h-full bg-emerald-500 transition-all"
-                    style={{ width: `${activePct}%` }}
-                  />
-                )}
-                {lockedPct > 0 && (
-                  <div
-                    className="h-full bg-amber-400 transition-all"
-                    style={{ width: `${lockedPct}%` }}
-                  />
-                )}
-                {inactivePct > 0 && (
-                  <div
-                    className="h-full bg-gray-300 transition-all"
-                    style={{ width: `${inactivePct}%` }}
-                  />
-                )}
-              </div>
-            </div>
-
-            {/* Legend tiles */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-xl border border-[var(--color-border)] bg-white p-2.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-muted)]">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                  <span>Mở bán</span>
-                </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-[var(--color-ink)]">
-                  {NUM_FORMAT.format(roomStats.active)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-[var(--color-border)] bg-white p-2.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-muted)]">
-                  <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden="true" />
-                  <span>Tạm khóa</span>
-                </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-[var(--color-ink)]">
-                  {NUM_FORMAT.format(roomStats.locked)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-[var(--color-border)] bg-white p-2.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-muted)]">
-                  <span className="h-2 w-2 rounded-full bg-gray-400" aria-hidden="true" />
-                  <span>Ngừng bán</span>
-                </div>
-                <p className="mt-1 text-lg font-bold tabular-nums text-[var(--color-ink)]">
-                  {NUM_FORMAT.format(roomStats.inactive)}
-                </p>
-              </div>
-            </div>
-
-            {/* Locked rooms callout */}
-            {roomStats.lockedRooms.length > 0 && (
-              <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
-                <p className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                  <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
-                  <span>Phòng đang tạm khóa ({roomStats.locked})</span>
-                </p>
-                <ul className="space-y-1">
-                  {roomStats.lockedRooms.slice(0, 3).map((room) => (
-                    <li key={room.id}>
-                      <Link
-                        to={`/manager/rooms/${room.id}`}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-1.5 text-xs transition hover:bg-white"
-                      >
-                        <span className="truncate font-semibold text-[var(--color-ink)]">{room.name}</span>
-                        <span className="truncate text-[11px] text-[var(--color-muted)]">
-                          {room.statusReason || 'Chưa ghi lý do'}
-                        </span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="mt-4 flex justify-end border-t border-[var(--color-border)] pt-3 text-xs">
-          <Link
-            to="/manager/rooms"
-            className="inline-flex items-center gap-1 font-semibold text-[var(--color-primary)] hover:underline"
-          >
-            <span>Quản lý quỹ phòng</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
-        </div>
       </section>
     </div>
   );

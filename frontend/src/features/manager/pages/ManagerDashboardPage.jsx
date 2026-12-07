@@ -13,7 +13,7 @@ import {
   Receipt,
   RefreshCw,
 } from 'lucide-react';
-import { getManagerBookingsApi, getManagerRoomsApi } from '../api';
+import { getManagerBookingsApi } from '../api';
 import {
   ActionQueueAndRoomsPanel,
   CARD_CLASS,
@@ -53,12 +53,6 @@ export default function ManagerDashboardPage() {
   const [pendingDepositCount, setPendingDepositCount] = useState(0);
   const [todayArrivalsCount, setTodayArrivalsCount] = useState(0);
   const [inHouseBookings, setInHouseBookings] = useState([]);
-  const [roomStats, setRoomStats] = useState({
-    active: 0,
-    locked: 0,
-    inactive: 0,
-    lockedRooms: [],
-  });
 
   const scheduleSectionRef = useRef(null);
 
@@ -95,7 +89,7 @@ export default function ManagerDashboardPage() {
     return () => controller.abort();
   }, [scheduleRange, reload]);
 
-  // 2. Load live snapshot (action queue, in-house guests, room status distribution)
+  // 2. Load live snapshot (action queue, in-house guests)
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -109,17 +103,11 @@ export default function ManagerDashboardPage() {
           depositRes,
           todayConfirmRes,
           inHouseRes,
-          activeRoomsRes,
-          lockedRoomsRes,
-          inactiveRoomsRes,
         ] = await Promise.all([
           getManagerBookingsApi({ status: 'PENDING_APPROVAL', size: 5, sort: 'createdAt,desc', signal }),
           getManagerBookingsApi({ status: 'PENDING_DEPOSIT', size: 1, sort: 'createdAt,asc', signal }),
           getManagerBookingsApi({ status: 'CONFIRMED', fromDate: todayStr, toDate: todayStr, size: 1, signal }),
           getManagerBookingsApi({ status: 'CHECKED_IN', size: 50, sort: 'checkOutDate,asc', signal }),
-          getManagerRoomsApi({ status: 'ACTIVE', size: 1, signal }),
-          getManagerRoomsApi({ status: 'LOCKED', size: 5, signal }),
-          getManagerRoomsApi({ status: 'INACTIVE', size: 1, signal }),
         ]);
 
         if (signal.aborted) return;
@@ -131,12 +119,6 @@ export default function ManagerDashboardPage() {
         setPendingDepositCount(depositRes.meta?.totalElements ?? depositRes.items.length);
         setTodayArrivalsCount(todayConfirmRes.meta?.totalElements ?? todayConfirmRes.items.length);
         setInHouseBookings(inHouseRes.items || []);
-        setRoomStats({
-          active: activeRoomsRes.meta?.totalElements ?? 0,
-          locked: lockedRoomsRes.meta?.totalElements ?? 0,
-          inactive: inactiveRoomsRes.meta?.totalElements ?? 0,
-          lockedRooms: lockedRoomsRes.items || [],
-        });
       } catch (err) {
         if (!signal.aborted) {
           setLiveError(getErrorMessage(err) || 'Không thể tải dữ liệu điều hành trực tiếp.');
@@ -447,7 +429,6 @@ export default function ManagerDashboardPage() {
             pendingDepositCount={pendingDepositCount}
             todayArrivalsCount={todayArrivalsCount}
             todayDeparturesCount={todayDeparturesCount}
-            roomStats={roomStats}
             todayStr={todayStr}
             loading={liveLoading}
           />
