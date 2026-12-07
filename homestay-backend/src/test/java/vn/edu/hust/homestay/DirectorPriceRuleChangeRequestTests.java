@@ -939,7 +939,7 @@ class DirectorPriceRuleChangeRequestTests {
     }
 
     @Test
-    @DisplayName("API-DIR-PRICE-03: phê duyệt CREATE ADJUSTMENT (chuẩn hóa thứ/ngày, phân biệt phạm vi) và chặn chồng lấn/hết hạn")
+    @DisplayName("API-DIR-PRICE-03: phê duyệt CREATE ADJUSTMENT (kể cả khi trùng phạm vi & priority — khi tính giá ưu tiên id lớn hơn) và chặn miền ngày hết hạn")
     void approvesCreateAdjustmentAndRejectsOverlapOrExpiredRange() throws Exception {
         // 1. CREATE ADJUSTMENT toàn cơ sở HS2 (+20%, SAT/FRI trùng lặp + ngày dạng mảng cũ, priority 15)
         PriceRuleChangeRequest scopeAdjReq = createChangeRequest(
@@ -983,7 +983,7 @@ class DirectorPriceRuleChangeRequestTests {
         assertEquals(LocalDate.of(2048, 8, 31), createdScopeRule.getEndDate());
         assertEquals((short) 15, createdScopeRule.getPriority());
 
-        // 2. Chồng lấn cùng phạm vi toàn cơ sở + cùng priority 15 + giao thứ FRI trong tháng 08/2048 → 409 PRICE_RULE_CONFLICT
+        // 2. Trùng phạm vi toàn cơ sở + cùng priority 15 + giao thứ FRI trong tháng 08/2048 → vẫn cho duyệt (200 OK); khi tính giá quy tắc có id lớn hơn sẽ thắng
         PriceRuleChangeRequest overlapReq = createChangeRequest(
                 homestay2.getId(),
                 null,
@@ -1008,9 +1008,17 @@ class DirectorPriceRuleChangeRequestTests {
 
         mockMvc.perform(post("/api/v1/director/price-rule-change-requests/{id}/approve", overlapReq.getId())
                         .header("Authorization", "Bearer " + directorToken))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error.code", is("PRICE_RULE_CONFLICT")));
-        assertEquals(Status.PENDING_APPROVAL, changeRequestRepository.findById(overlapReq.getId()).orElseThrow().getStatus());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("APPROVED")))
+                .andExpect(jsonPath("$.data.appliedRuleStatus", is("ACTIVE")));
+
+        PriceRule createdOverlapRule = priceRuleRepository
+                .findByHomestayIdAndRuleTypeAndStatus(homestay2.getId(), RuleType.ADJUSTMENT, PriceRule.Status.ACTIVE)
+                .stream()
+                .filter(r -> "Phụ thu trùng thứ Sáu".equals(r.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(createdOverlapRule.getId() > createdScopeRule.getId());
 
         // 3. Cùng phạm vi toàn cơ sở + cùng priority 15 nhưng khác tập thứ (MON, TUE) → không chồng lấn → 200 OK
         PriceRuleChangeRequest disjointWeekdayReq = createChangeRequest(

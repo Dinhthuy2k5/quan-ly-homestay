@@ -181,7 +181,7 @@ public class AvailabilitySearchService {
                     .min(Comparator
                             .comparing(PriceRule::getPriority, Comparator.reverseOrder())
                             .thenComparing(rule -> room.getId().equals(rule.getRoomId()) ? 0 : 1)
-                            .thenComparing(PriceRule::getId))
+                            .thenComparing(PriceRule::getId, Comparator.reverseOrder()))
                     .orElse(null);
 
             long nightlyPrice = calculateNightlyPrice(baseRule.getBasePrice(), adjustment);

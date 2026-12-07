@@ -1748,6 +1748,67 @@ class CustomerBookingTests {
         org.junit.jupiter.api.Assertions.assertEquals(BookingStatus.PENDING_DEPOSIT, b3.getStatus());
     }
 
+    @Test
+    @DisplayName("Khi có 2 quy tắc ADJUSTMENT trùng phạm vi và độ ưu tiên, cả tìm phòng báo giá lẫn tạo booking đều ưu tiên quy tắc có id lớn hơn")
+    void createBooking_WhenTwoAdjustmentsShareScopeAndPriority_AppliesHigherIdRule() throws Exception {
+        Room testRoom = createRoomForCancellationTest(); // BASE = 400_000
+        LocalDate stayDate = LocalDate.now().plusDays(135);
+
+        PriceRule olderAdj = new PriceRule();
+        olderAdj.setHomestayId(testRoom.getHomestayId());
+        olderAdj.setRoomId(testRoom.getId());
+        olderAdj.setName("Điều chỉnh cũ cùng priority");
+        olderAdj.setRuleType(PriceRule.RuleType.ADJUSTMENT);
+        olderAdj.setAdjustType(PriceRule.AdjustType.FIXED_PRICE);
+        olderAdj.setAdjustValue(550_000L);
+        olderAdj.setStartDate(stayDate);
+        olderAdj.setEndDate(stayDate);
+        olderAdj.setPriority((short) 20);
+        olderAdj.setStatus(PriceRule.Status.ACTIVE);
+        olderAdj.setCreatedAt(Instant.now());
+        olderAdj.setUpdatedAt(Instant.now());
+        olderAdj = priceRuleRepository.saveAndFlush(olderAdj);
+
+        PriceRule newerAdj = new PriceRule();
+        newerAdj.setHomestayId(testRoom.getHomestayId());
+        newerAdj.setRoomId(testRoom.getId());
+        newerAdj.setName("Điều chỉnh mới cùng priority");
+        newerAdj.setRuleType(PriceRule.RuleType.ADJUSTMENT);
+        newerAdj.setAdjustType(PriceRule.AdjustType.FIXED_PRICE);
+        newerAdj.setAdjustValue(720_000L);
+        newerAdj.setStartDate(stayDate);
+        newerAdj.setEndDate(stayDate);
+        newerAdj.setPriority((short) 20);
+        newerAdj.setStatus(PriceRule.Status.ACTIVE);
+        newerAdj.setCreatedAt(Instant.now());
+        newerAdj.setUpdatedAt(Instant.now());
+        newerAdj = priceRuleRepository.saveAndFlush(newerAdj);
+
+        assertTrue(newerAdj.getId() > olderAdj.getId());
+
+        // 1. Kiểm tra tạo booking (buildRoomNights) áp dụng đúng quy tắc mới hơn (id lớn hơn) = 720_000đ
+        CreateBookingRequest request = new CreateBookingRequest();
+        request.setHomestayId(testRoom.getHomestayId());
+        request.setRoomIds(List.of(testRoom.getId()));
+        request.setCheckInDate(stayDate);
+        request.setCheckOutDate(stayDate.plusDays(1));
+        request.setGuestCount(1);
+
+        String response = mockMvc.perform(post("/api/v1/customer/bookings")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.roomTotalPrice", is(720_000)))
+                .andReturn().getResponse().getContentAsString();
+
+        Long bookingId = objectMapper.readTree(response).path("data").path("id").asLong();
+        List<BookingRoomNight> nights = bookingRoomNightRepository.findByBookingId(bookingId);
+        assertEquals(1, nights.size());
+        assertEquals(720_000L, nights.get(0).getNightlyPrice());
+        assertEquals("Điều chỉnh mới cùng priority", nights.get(0).getAppliedRuleNameSnapshot());
+    }
+
     private Booking createPendingBooking(LocalDate checkInDate) throws Exception {
         Room testRoom = createRoomForCancellationTest();
         CreateBookingRequest request = new CreateBookingRequest();

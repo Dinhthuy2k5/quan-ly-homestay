@@ -1138,7 +1138,7 @@ public class CustomerBookingService {
                         .filter(rule -> appliesOn(rule, stayDate))
                         .min(Comparator.comparing(PriceRule::getPriority, Comparator.reverseOrder())
                                 .thenComparing(rule -> room.getId().equals(rule.getRoomId()) ? 0 : 1)
-                                .thenComparing(PriceRule::getId))
+                                .thenComparing(PriceRule::getId, Comparator.reverseOrder()))
                         .orElse(null);
                 long nightlyPrice = calculateNightlyPrice(baseRule, adjustment);
                 String appliedRuleName = adjustment == null ? baseRule.getName() : adjustment.getName();

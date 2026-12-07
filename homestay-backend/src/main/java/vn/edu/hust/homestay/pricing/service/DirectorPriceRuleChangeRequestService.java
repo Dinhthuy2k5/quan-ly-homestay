@@ -61,7 +61,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -796,16 +795,6 @@ public class DirectorPriceRuleChangeRequestService {
                 (short) 10,
                 today
         );
-        ensureNoAdjustmentOverlap(
-                row.getHomestayId(),
-                null,
-                validated.roomId(),
-                validated.priority(),
-                validated.startDate(),
-                validated.endDate(),
-                validated.weekdaySet(),
-                today
-        );
 
         PriceRule newRule = new PriceRule();
         newRule.setHomestayId(row.getHomestayId());
@@ -924,16 +913,6 @@ public class DirectorPriceRuleChangeRequestService {
                 effectiveProposed,
                 row.getHomestayId(),
                 fallbackPriority,
-                today
-        );
-        ensureNoAdjustmentOverlap(
-                row.getHomestayId(),
-                targetRule.getId(),
-                validated.roomId(),
-                validated.priority(),
-                validated.startDate(),
-                validated.endDate(),
-                validated.weekdaySet(),
                 today
         );
 
@@ -1179,138 +1158,6 @@ public class DirectorPriceRuleChangeRequestService {
     }
 
     /**
-     * Đảm bảo quy tắc ADJUSTMENT sắp áp dụng không bị chồng lấn với quy tắc ADJUSTMENT đang ACTIVE khác
-     * có cùng phạm vi (cùng roomId hoặc cùng toàn cơ sở) và cùng độ ưu tiên (priority) trên ít nhất 1 đêm từ hôm nay trở đi.
-     */
-    private void ensureNoAdjustmentOverlap(
-            Long homestayId,
-            Long excludeRuleId,
-            Long candidateRoomId,
-            short candidatePriority,
-            LocalDate candidateStart,
-            LocalDate candidateEnd,
-            Set<String> candidateWeekdaySet,
-            LocalDate today
-    ) {
-        // Danh sách quy tắc ADJUSTMENT đang ACTIVE thuộc cùng cơ sở để đối chiếu chồng lấn
-        List<PriceRule> activeAdjustments = priceRuleRepository.findByHomestayIdAndRuleTypeAndStatus(
-                homestayId,
-                RuleType.ADJUSTMENT,
-                PriceRule.Status.ACTIVE
-        );
-
-        for (PriceRule existing : activeAdjustments) {
-            if (excludeRuleId != null && Objects.equals(existing.getId(), excludeRuleId)) {
-                continue;
-            }
-            if (hasAdjustmentOverlap(
-                    existing,
-                    candidateRoomId,
-                    candidatePriority,
-                    candidateStart,
-                    candidateEnd,
-                    candidateWeekdaySet,
-                    today
-            )) {
-                throw BusinessException.conflict(
-                        "PRICE_RULE_CONFLICT",
-                        "Quy tắc giá bị chồng lấn với quy tắc đang áp dụng \""
-                                + existing.getName()
-                                + "\" (#"
-                                + existing.getId()
-                                + ") có cùng phạm vi và độ ưu tiên ("
-                                + candidatePriority
-                                + "). Vui lòng yêu cầu điều chỉnh độ ưu tiên hoặc khoảng ngày áp dụng"
-                );
-            }
-        }
-    }
-
-    /**
-     * Xác định xem hai quy tắc ADJUSTMENT có xung đột mơ hồ (cùng phạm vi, cùng độ ưu tiên, giao nhau về ngày
-     * và giao nhau về ít nhất 1 đêm theo thứ trong tuần từ mốc today trở đi) hay không.
-     */
-    private boolean hasAdjustmentOverlap(
-            PriceRule existing,
-            Long candidateRoomId,
-            short candidatePriority,
-            LocalDate candidateStart,
-            LocalDate candidateEnd,
-            Set<String> candidateWeekdaySet,
-            LocalDate today
-    ) {
-        if (existing.getEndDate() != null && existing.getEndDate().isBefore(today)) {
-            return false;
-        }
-        if (!Objects.equals(existing.getRoomId(), candidateRoomId)) {
-            return false;
-        }
-        short existingPriority = existing.getPriority() != null ? existing.getPriority() : (short) 0;
-        if (existingPriority != candidatePriority) {
-            return false;
-        }
-
-        // Khoảng giao nhau giữa hai miền ngày hiệu lực kể từ ngày hôm nay
-        LocalDate overlapStart = maxDate(today, existing.getStartDate(), candidateStart);
-        LocalDate overlapEnd = minDate(existing.getEndDate(), candidateEnd);
-        if (overlapEnd != null && overlapStart.isAfter(overlapEnd)) {
-            return false;
-        }
-
-        // Tập thứ hiệu lực của từng quy tắc (rỗng/null tương đương áp dụng cả 7 ngày trong tuần)
-        Set<String> existingDays = existing.getWeekdays() == null || existing.getWeekdays().isBlank()
-                ? VALID_WEEKDAYS
-                : normalizeWeekdaySet(parseWeekdaysCsv(existing.getWeekdays()));
-        Set<String> candidateDays = candidateWeekdaySet == null || candidateWeekdaySet.isEmpty()
-                ? VALID_WEEKDAYS
-                : candidateWeekdaySet;
-
-        // Giao của hai tập thứ trong tuần
-        Set<String> commonDays = new HashSet<>(existingDays);
-        commonDays.retainAll(candidateDays);
-        if (commonDays.isEmpty()) {
-            return false;
-        }
-
-        // Nếu khoảng giao không có ngày kết thúc hoặc dài >= 7 ngày thì chắc chắn có ít nhất 1 đêm trùng thứ
-        if (overlapEnd == null || ChronoUnit.DAYS.between(overlapStart, overlapEnd) >= 6) {
-            return true;
-        }
-
-        // Khoảng giao ngắn (< 7 ngày): kiểm tra chính xác từng ngày thực tế xem có thứ nằm trong commonDays không
-        for (LocalDate d = overlapStart; !d.isAfter(overlapEnd); d = d.plusDays(1)) {
-            String dayCode = d.getDayOfWeek().name().substring(0, 3);
-            if (commonDays.contains(dayCode)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Lấy mốc ngày muộn nhất trong các mốc không null (luôn >= floor). */
-    private LocalDate maxDate(LocalDate floor, LocalDate a, LocalDate b) {
-        LocalDate result = floor;
-        if (a != null && a.isAfter(result)) {
-            result = a;
-        }
-        if (b != null && b.isAfter(result)) {
-            result = b;
-        }
-        return result;
-    }
-
-    /** Lấy mốc ngày sớm nhất trong 2 mốc kết thúc (null nghĩa là không giới hạn). */
-    private LocalDate minDate(LocalDate a, LocalDate b) {
-        if (a == null) {
-            return b;
-        }
-        if (b == null) {
-            return a;
-        }
-        return a.isBefore(b) ? a : b;
-    }
-
-    /**
      * Tính mặt bằng giá cơ bản (min, max, trung bình) của các phòng ACTIVE khác trong cùng cơ sở.
      * Nếu filterRoomTypeId != null: chỉ so với các phòng cùng hạng phòng; nếu null: so với toàn cơ sở.
      */
@@ -1430,7 +1277,7 @@ public class DirectorPriceRuleChangeRequestService {
                         .comparingInt((PriceRule r) -> r.getRuleType() == RuleType.BASE ? 0 : 1)
                         .thenComparing(r -> r.getPriority() != null ? r.getPriority() : (short) 0, Comparator.reverseOrder())
                         .thenComparingInt(r -> r.getRoomId() != null ? 0 : 1)
-                        .thenComparing(PriceRule::getId))
+                        .thenComparing(PriceRule::getId, Comparator.reverseOrder()))
                 .map(rule -> {
                     Room room = rule.getRoomId() == null ? null : roomById.get(rule.getRoomId());
                     return new ActiveRuleItem(
