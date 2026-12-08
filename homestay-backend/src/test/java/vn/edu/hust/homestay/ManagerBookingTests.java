@@ -115,6 +115,16 @@ class ManagerBookingTests {
 
         room1 = roomRepository.findByHomestayIdAndStatus(homestay1Id, RoomStatus.ACTIVE).stream().findFirst().orElseThrow();
         room2 = roomRepository.findByHomestayIdAndStatus(homestay2Id, RoomStatus.ACTIVE).stream().findFirst().orElseThrow();
+
+        // Cô lập phòng test trong transaction @Transactional (tự rollback sau mỗi test, không ảnh hưởng DB thật)
+        // để tránh dữ liệu dev/demo đang có đơn CHECKED_IN trên room1/room2 gây 409 ROOM_STILL_OCCUPIED.
+        jdbcTemplate.update("""
+                UPDATE bookings b
+                JOIN booking_rooms br ON br.booking_id = b.id
+                SET b.status = 'CHECKED_OUT'
+                WHERE b.status = 'CHECKED_IN'
+                  AND br.room_id IN (?, ?)
+                """, room1.getId(), room2.getId());
     }
 
     @AfterEach

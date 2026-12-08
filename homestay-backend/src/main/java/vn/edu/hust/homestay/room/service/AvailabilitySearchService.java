@@ -140,7 +140,7 @@ public class AvailabilitySearchService {
                     .roomName(room.getName())
                     .roomTypeName(roomType.getName())
                     .maxGuests(room.getMaxGuests() == null ? null : Byte.toUnsignedInt(room.getMaxGuests()))
-                    .amenities(parseAmenities(room))
+                    .amenities(parseAmenities(roomType))
                     .coverImageUrl(cover == null ? null : cover.getUrl())
                     .quotedNights(quotedNights)
                     .roomTotalPrice(roomTotalPrice)
@@ -231,12 +231,12 @@ public class AvailabilitySearchService {
         return nightlyPrice;
     }
 
-    private List<String> parseAmenities(Room room) {
-        if (room.getAmenities() == null || room.getAmenities().isBlank()) return List.of();
+    private List<String> parseAmenities(RoomType roomType) {
+        if (roomType == null || roomType.getAmenities() == null || roomType.getAmenities().isBlank()) return List.of();
         try {
-            return objectMapper.readValue(room.getAmenities(), new TypeReference<>() {});
+            return objectMapper.readValue(roomType.getAmenities(), new TypeReference<>() {});
         } catch (Exception e) {
-            log.warn("Không thể đọc amenities của room id={}", room.getId(), e);
+            log.warn("Không thể đọc amenities của roomType id={}", roomType.getId(), e);
             return List.of();
         }
     }

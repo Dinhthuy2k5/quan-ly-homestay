@@ -50,13 +50,12 @@ export async function getManagerRoomsApi({ status, roomTypeId, keyword, page = 0
 /**
  * API-MGR-04: Thêm phòng mới, gửi multipart nếu có ảnh đính kèm.
  */
-export async function createRoomApi({ roomTypeId, name, description, maxGuests, amenities, files = [] }) {
+export async function createRoomApi({ roomTypeId, name, description, maxGuests, files = [] }) {
   const payload = {
     roomTypeId,
     name,
     description,
     maxGuests,
-    amenities,
   };
   let res;
   if (files.length > 0) {
@@ -145,13 +144,12 @@ export async function getManagerPriceRuleChangeRequestsApi({
 /**
  * API-MGR-06: Cập nhật thông tin phòng
  */
-export async function updateRoomApi(roomId, { roomTypeId, name, description, maxGuests, amenities }) {
+export async function updateRoomApi(roomId, { roomTypeId, name, description, maxGuests }) {
   const res = await apiClient.patch(`/manager/rooms/${roomId}`, {
     roomTypeId,
     name,
     description,
     maxGuests,
-    amenities,
   });
   return res.data?.data;
 }

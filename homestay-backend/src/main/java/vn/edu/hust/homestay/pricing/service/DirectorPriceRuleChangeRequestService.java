@@ -446,9 +446,11 @@ public class DirectorPriceRuleChangeRequestService {
         // Map: roomId -> thực thể Room trong cơ sở
         Map<Long, Room> roomById = homestayRooms.stream()
                 .collect(Collectors.toMap(Room::getId, r -> r, (a, b) -> a));
-        // Map: roomTypeId -> tên hạng/loại phòng trong cơ sở
-        Map<Long, String> roomTypeNameById = roomTypeRepository.findByHomestayIdOrderByNameAsc(row.getHomestayId())
-                .stream()
+        // Map: roomTypeId -> thực thể RoomType & tên hạng phòng trong cơ sở
+        List<RoomType> homestayRoomTypes = roomTypeRepository.findByHomestayIdOrderByNameAsc(row.getHomestayId());
+        Map<Long, RoomType> roomTypeById = homestayRoomTypes.stream()
+                .collect(Collectors.toMap(RoomType::getId, rt -> rt, (a, b) -> a));
+        Map<Long, String> roomTypeNameById = homestayRoomTypes.stream()
                 .collect(Collectors.toMap(RoomType::getId, RoomType::getName, (a, b) -> a));
 
         // Hợp nhất với targetRule nếu bản ghi UPDATE trong DB chỉ lưu các trường thay đổi (partial JSON)
@@ -489,7 +491,7 @@ public class DirectorPriceRuleChangeRequestService {
                     targetRoom.getStatus(),
                     targetRoom.getStatusReason(),
                     targetRoom.getDescription(),
-                    parseAmenitiesSafely(targetRoom),
+                    parseAmenitiesSafely(roomTypeById.get(targetRoom.getRoomTypeId())),
                     coverImageUrl,
                     activeBaseForRoom != null ? activeBaseForRoom.getBasePrice() : null,
                     sameTypeBenchmark,
@@ -1299,16 +1301,16 @@ public class DirectorPriceRuleChangeRequestService {
                 .toList();
     }
 
-    /** Đọc danh sách tiện nghi phòng từ cột JSON amenities một cách an toàn. */
-    private List<String> parseAmenitiesSafely(Room room) {
-        if (room == null || room.getAmenities() == null || room.getAmenities().isBlank()) {
+    /** Đọc danh sách tiện nghi từ cột JSON amenities của loại phòng một cách an toàn. */
+    private List<String> parseAmenitiesSafely(RoomType roomType) {
+        if (roomType == null || roomType.getAmenities() == null || roomType.getAmenities().isBlank()) {
             return List.of();
         }
         try {
-            List<String> list = objectMapper.readValue(room.getAmenities(), new TypeReference<>() {});
+            List<String> list = objectMapper.readValue(roomType.getAmenities(), new TypeReference<>() {});
             return list == null ? List.of() : list;
         } catch (Exception exception) {
-            log.warn("Không thể đọc JSON amenities của phòng id={}: {}", room.getId(), exception.getMessage());
+            log.warn("Không thể đọc JSON amenities của loại phòng id={}: {}", roomType.getId(), exception.getMessage());
             return List.of();
         }
     }

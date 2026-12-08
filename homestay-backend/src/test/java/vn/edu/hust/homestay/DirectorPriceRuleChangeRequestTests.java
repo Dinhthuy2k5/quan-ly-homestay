@@ -548,10 +548,12 @@ class DirectorPriceRuleChangeRequestTests {
     @Test
     @DisplayName("API-DIR-PRICE-02: chi tiết yêu cầu UPDATE BASE trả hồ sơ phòng, mặt bằng giá cùng hạng/cơ sở và danh sách quy tắc ACTIVE")
     void returnsRichRoomDetailBenchmarksAndActiveRules() throws Exception {
-        // Bổ sung mô tả, tiện nghi và ảnh đại diện cho room1
+        // Bổ sung mô tả phòng, tiện nghi trên loại phòng và ảnh đại diện cho room1
         room1.setDescription("Phòng view núi có ban công rộng");
-        room1.setAmenities("[\"wifi\",\"balcony\"]");
         room1 = roomRepository.saveAndFlush(room1);
+        RoomType targetRoomType = roomTypeRepository.findById(room1.getRoomTypeId()).orElseThrow();
+        targetRoomType.setAmenities("[\"wifi\",\"balcony\"]");
+        roomTypeRepository.saveAndFlush(targetRoomType);
 
         Media cover = new Media();
         cover.setHomestayId(homestay1.getId());

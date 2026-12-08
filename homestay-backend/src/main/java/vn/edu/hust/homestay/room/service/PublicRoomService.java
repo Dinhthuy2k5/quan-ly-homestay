@@ -91,15 +91,8 @@ public class PublicRoomService {
         RoomType roomType = roomTypeRepository.findById(room.getRoomTypeId())
                 .orElse(null);
 
-        // 4. Parse tiện nghi từ JSON column
-        List<String> amenitiesList = Collections.emptyList();
-        if (room.getAmenities() != null && !room.getAmenities().trim().isEmpty()) {
-            try {
-                amenitiesList = objectMapper.readValue(room.getAmenities(), new TypeReference<List<String>>() {});
-            } catch (Exception e) {
-                log.warn("Không thể parse amenities JSON cho room id {}: {}", roomId, e.getMessage());
-            }
-        }
+        // 4. Parse tiện nghi dùng chung từ loại phòng
+        List<String> amenitiesList = parseAmenities(roomType != null ? roomType.getAmenities() : null, roomId);
 
         // 5. Lấy danh sách media của phòng
         List<MediaItemResponse> mediaList = mediaRepository
@@ -149,7 +142,7 @@ public class PublicRoomService {
 
         List<PublicRoomSummaryResponse> items = rooms.getContent().stream().map(room -> {
             RoomType roomType = roomTypeRepository.findByIdAndHomestayId(room.getRoomTypeId(), homestayId).orElse(null);
-            List<String> amenities = parseAmenities(room.getAmenities(), room.getId());
+            List<String> amenities = parseAmenities(roomType != null ? roomType.getAmenities() : null, room.getId());
             String coverUrl = mediaRepository.findFirstByOwnerTypeAndOwnerIdOrderBySortOrderAsc(OwnerType.ROOM, room.getId())
                     .map(media -> media.getUrl()).orElse(null);
             Long nightlyPrice = priceRuleRepository.findByRoomIdAndRuleTypeAndStatus(room.getId(), RuleType.BASE, PriceRule.Status.ACTIVE)

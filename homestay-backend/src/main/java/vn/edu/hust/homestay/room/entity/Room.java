@@ -35,9 +35,6 @@ public class Room {
     @Column(name = "max_guests", nullable = false)
     private Byte maxGuests;
 
-    @Column(columnDefinition = "JSON")
-    private String amenities;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private RoomStatus status = RoomStatus.ACTIVE;

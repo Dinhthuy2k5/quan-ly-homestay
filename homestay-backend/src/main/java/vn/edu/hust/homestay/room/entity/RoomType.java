@@ -26,4 +26,7 @@ public class RoomType {
 
     @Column(length = 255)
     private String description;
+
+    @Column(columnDefinition = "JSON")
+    private String amenities;
 }

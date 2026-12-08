@@ -141,6 +141,7 @@ class ManagerApiTests {
             RoomType rt = new RoomType();
             rt.setHomestayId(homestay1Id);
             rt.setName("Phòng Deluxe HS1");
+            rt.setAmenities("[\"Wifi\", \"Điều hòa\", \"Ban công\"]");
             return roomTypeRepository.save(rt);
         });
         roomType1Id = rt1.getId();
@@ -149,11 +150,12 @@ class ManagerApiTests {
             RoomType rt = new RoomType();
             rt.setHomestayId(homestay2Id);
             rt.setName("Phòng Superior HS2");
+            rt.setAmenities("[\"Wifi\", \"Tủ lạnh\"]");
             return roomTypeRepository.save(rt);
         });
         roomType2Id = rt2.getId();
 
-        // 3. Tạo phòng mẫu cho HS1 và HS2
+        // 3. Tạo phòng mẫu cho HS1 và HS2 (tiện nghi kế thừa hoàn toàn từ loại phòng)
         Room r1 = roomRepository.findByHomestayIdAndStatus(homestay1Id, RoomStatus.ACTIVE).stream().findFirst().orElseGet(() -> {
             Room r = new Room();
             r.setHomestayId(homestay1Id);
@@ -161,7 +163,6 @@ class ManagerApiTests {
             r.setName("Phòng 101 Test");
             r.setDescription("Mô tả phòng 101");
             r.setMaxGuests((byte) 2);
-            r.setAmenities("[\"Wifi\", \"Điều hòa\"]");
             r.setStatus(RoomStatus.ACTIVE);
             return roomRepository.save(r);
         });
@@ -174,7 +175,6 @@ class ManagerApiTests {
             r.setName("Phòng 201 Test");
             r.setDescription("Mô tả phòng 201");
             r.setMaxGuests((byte) 4);
-            r.setAmenities("[\"Wifi\", \"Tủ lạnh\"]");
             r.setStatus(RoomStatus.ACTIVE);
             return roomRepository.save(r);
         });
@@ -302,14 +302,17 @@ class ManagerApiTests {
     // ── API-MGR-04: Thêm phòng ──────────────────────────────────────────────
 
     @Test
-    @DisplayName("API-MGR-04: Thêm phòng mới thành công (201 Created)")
+    @DisplayName("API-MGR-04: Thêm phòng mới thành công và tự động kế thừa tiện nghi từ loại phòng (201 Created)")
     void testCreateRoomSuccess() throws Exception {
+        RoomType rt = roomTypeRepository.findById(roomType1Id).orElseThrow();
+        rt.setAmenities("[\"Wifi\", \"Điều hòa\", \"Ban công\"]");
+        roomTypeRepository.saveAndFlush(rt);
+
         CreateRoomRequest req = CreateRoomRequest.builder()
                 .roomTypeId(roomType1Id)
                 .name("Phòng Mới Tạo 999")
                 .description("Phòng mới view núi tuyệt đẹp")
                 .maxGuests((byte) 3)
-                .amenities(List.of("Wifi", "Điều hòa", "Ban công"))
                 .build();
 
         mockMvc.perform(post("/api/v1/manager/rooms")
@@ -322,6 +325,60 @@ class ManagerApiTests {
                 .andExpect(jsonPath("$.data.maxGuests", is(3)))
                 .andExpect(jsonPath("$.data.status", is("ACTIVE")))
                 .andExpect(jsonPath("$.data.amenities", hasItems("Wifi", "Điều hòa", "Ban công")));
+    }
+
+    @Test
+    @DisplayName("Loại phòng quản lý tiện nghi tập trung: cập nhật tiện nghi loại phòng đồng bộ ngay xuống tất cả phòng thuộc loại đó")
+    void testRoomTypeAmenitiesPropagateToRooms() throws Exception {
+        String createTypeBody = """
+                {
+                  "name": "Hạng Suite Thử Nghiệm",
+                  "description": "Hạng phòng cao cấp thử nghiệm",
+                  "amenities": ["Wifi", "  Bồn tắm  ", "Wifi", "Ban công"]
+                }
+                """;
+        String typeRes = mockMvc.perform(post("/api/v1/manager/room-types")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createTypeBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.amenities", contains("Wifi", "Bồn tắm", "Ban công")))
+                .andReturn().getResponse().getContentAsString();
+        Long createdTypeId = objectMapper.readTree(typeRes).path("data").path("id").asLong();
+
+        CreateRoomRequest roomReq = CreateRoomRequest.builder()
+                .roomTypeId(createdTypeId)
+                .name("Phòng Suite 901")
+                .maxGuests((byte) 2)
+                .build();
+        String roomRes = mockMvc.perform(post("/api/v1/manager/rooms")
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(roomReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.amenities", contains("Wifi", "Bồn tắm", "Ban công")))
+                .andReturn().getResponse().getContentAsString();
+        Long createdRoomId = objectMapper.readTree(roomRes).path("data").path("id").asLong();
+
+        // Cập nhật tiện nghi trên loại phòng -> chi tiết phòng tự động phản ánh ngay
+        String updateTypeBody = """
+                {
+                  "name": "Hạng Suite Thử Nghiệm",
+                  "description": "Đã nâng cấp tiện nghi",
+                  "amenities": ["Wifi", "Smart TV", "Bồn tắm"]
+                }
+                """;
+        mockMvc.perform(patch("/api/v1/manager/room-types/" + createdTypeId)
+                        .header("Authorization", "Bearer " + tokenMgr1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateTypeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.amenities", contains("Wifi", "Smart TV", "Bồn tắm")));
+
+        mockMvc.perform(get("/api/v1/manager/rooms/" + createdRoomId)
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.amenities", contains("Wifi", "Smart TV", "Bồn tắm")));
     }
 
     @Test
@@ -400,13 +457,16 @@ class ManagerApiTests {
     @Test
     @DisplayName("API-MGR-06: Cập nhật phòng thành công (200 OK)")
     void testUpdateRoomSuccess() throws Exception {
+        RoomType rt = roomTypeRepository.findById(roomType1Id).orElseThrow();
+        rt.setAmenities("[\"Wifi\", \"Điều hòa\", \"Smart TV\"]");
+        roomTypeRepository.saveAndFlush(rt);
+
         Room roomToUpdate = new Room();
         roomToUpdate.setHomestayId(homestay1Id);
         roomToUpdate.setRoomTypeId(roomType1Id);
         roomToUpdate.setName("Phòng Update Thử 999");
         roomToUpdate.setMaxGuests((byte) 2);
         roomToUpdate.setDescription("Mô tả cũ");
-        roomToUpdate.setAmenities("[\"Wifi\"]");
         roomToUpdate.setStatus(RoomStatus.ACTIVE);
         Room savedRoom = roomRepository.save(roomToUpdate);
 
@@ -414,7 +474,6 @@ class ManagerApiTests {
                 .name("Phòng 101 Cải Tiến")
                 .description("Mô tả mới sau sửa chữa")
                 .maxGuests((byte) 3)
-                .amenities(List.of("Wifi", "Điều hòa", "Smart TV"))
                 .build();
 
         mockMvc.perform(patch("/api/v1/manager/rooms/" + savedRoom.getId())

@@ -14,8 +14,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.util.List;
-
 /**
  * Mã API: API-MGR-04
  * Request thêm phòng mới.
@@ -41,6 +39,4 @@ public class CreateRoomRequest {
     @Min(value = ROOM_MAX_GUESTS_MIN, message = "Sức chứa tối đa phải từ " + ROOM_MAX_GUESTS_MIN + " người trở lên")
     @Max(value = ROOM_MAX_GUESTS_MAX, message = "Sức chứa tối đa không vượt quá " + ROOM_MAX_GUESTS_MAX + " người")
     private Byte maxGuests;
-
-    private List<String> amenities;
 }

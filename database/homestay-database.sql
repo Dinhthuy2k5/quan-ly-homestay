@@ -54,6 +54,7 @@ CREATE TABLE room_types (                       -- danh mục do Manager quản 
   homestay_id BIGINT NOT NULL,
   name        VARCHAR(100) NOT NULL,
   description VARCHAR(255),
+  amenities   JSON NULL,                           -- ["Wifi","Điều hòa",...] (tiện nghi dùng chung cho mọi phòng thuộc loại phòng)
   UNIQUE KEY uq_room_types_name (homestay_id, name),
   UNIQUE KEY uq_room_types_id_hs (id, homestay_id),   -- để rooms tham chiếu cùng homestay
   CONSTRAINT fk_room_types_hs FOREIGN KEY (homestay_id) REFERENCES homestays(id)
@@ -68,7 +69,6 @@ CREATE TABLE rooms (
   name        VARCHAR(100) NOT NULL,              -- tên/số phòng hiển thị, ví dụ "Phòng 101"
   description TEXT,
   max_guests  TINYINT UNSIGNED NOT NULL,
-  amenities   JSON NULL,                           -- ["Wifi","Điều hòa",...]
   status      ENUM('ACTIVE','LOCKED','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
               -- ACTIVE: nhận đặt | LOCKED: tạm khóa | INACTIVE: ngừng khai thác
   status_reason VARCHAR(255) NULL,                 -- lý do gần nhất khi Manager đổi trạng thái

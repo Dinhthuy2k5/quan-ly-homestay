@@ -11,7 +11,6 @@ import {
   Phone,
   Building2,
   X,
-  Plus,
 } from 'lucide-react';
 import {
   getRoomDetailApi,
@@ -20,8 +19,7 @@ import {
   updateRoomStatusApi,
   getManagerRoomTypesApi
 } from '../api';
-import { AirbnbAmenityList } from '../components/AmenityIcon';
-import { AmenityPicker } from '../components/AmenityPicker';
+import { AirbnbAmenityList, AmenityBadge } from '../components/AmenityIcon';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import { formatVnd, formatDateTime } from '../../../lib/format';
 import { fileUrl } from '../../../lib/api/client';
@@ -53,10 +51,8 @@ export function ManagerRoomDetailPage() {
     roomTypeId: '',
     name: '',
     maxGuests: 2,
-    description: '',
-    amenities: []
+    description: ''
   });
-  const [newAmenityInput, setNewAmenityInput] = useState('');
 
   // Status form state
   const [statusForm, setStatusForm] = useState({
@@ -79,8 +75,7 @@ export function ManagerRoomDetailPage() {
           roomTypeId: data.roomTypeId ? String(data.roomTypeId) : '',
           name: data.name || '',
           maxGuests: data.maxGuests || 2,
-          description: data.description || '',
-          amenities: data.amenities || []
+          description: data.description || ''
         });
         setStatusForm({
           status: data.status || 'ACTIVE',
@@ -134,8 +129,7 @@ export function ManagerRoomDetailPage() {
         roomTypeId: Number(editForm.roomTypeId),
         name: editForm.name.trim(),
         maxGuests: Number(editForm.maxGuests),
-        description: editForm.description.trim(),
-        amenities: editForm.amenities
+        description: editForm.description.trim()
       });
       setRoom((prev) => ({ ...prev, ...updated }));
       setEditModalOpen(false);
@@ -172,16 +166,9 @@ export function ManagerRoomDetailPage() {
     }
   };
 
-  const addCustomAmenity = () => {
-    if (!newAmenityInput.trim()) return;
-    const trimmed = newAmenityInput.trim();
-    if (!editForm.amenities.includes(trimmed)) {
-      setEditForm((prev) => ({
-        ...prev,
-        amenities: [...prev.amenities, trimmed]
-      }));
-    }
-    setNewAmenityInput('');
+  const getSelectedRoomTypeAmenities = (roomTypeId) => {
+    const found = roomTypes.find((rt) => String(rt.id) === String(roomTypeId));
+    return Array.isArray(found?.amenities) ? found.amenities : (room?.amenities || []);
   };
 
   if (loading) {
@@ -416,11 +403,24 @@ export function ManagerRoomDetailPage() {
 
           {/* Danh mục Tiện nghi phong cách Airbnb */}
           <div className="pt-8 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xl font-bold text-gray-900">Nơi này có những gì</h3>
-              <span className="text-xs font-semibold text-gray-500">
-                {room.amenities?.length || 0} tiện nghi
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xl font-bold text-gray-900">Nơi này có những gì</h3>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  Kế thừa theo loại phòng <strong className="text-gray-700">{room.roomTypeName}</strong>
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-gray-500">
+                  {room.amenities?.length || 0} tiện nghi
+                </span>
+                <Link
+                  to="/manager/room-types"
+                  className="text-xs font-semibold text-[var(--color-primary)] hover:underline"
+                >
+                  Chỉnh tại Loại phòng →
+                </Link>
+              </div>
             </div>
             <AirbnbAmenityList amenities={room.amenities} />
           </div>
@@ -639,30 +639,30 @@ export function ManagerRoomDetailPage() {
                 />
               </div>
 
-              <div>
-                <h4 className="text-sm font-semibold text-gray-900">Tiện nghi phòng</h4>
-                <p className="mb-3 mt-1 text-xs text-gray-500">Tìm và chọn các tiện nghi đang có tại phòng.</p>
-                <AmenityPicker value={editForm.amenities} onChange={(amenities) => setEditForm((prev) => ({ ...prev, amenities }))} />
-
-                {/* Thêm tiện nghi tùy chỉnh */}
-                <div className="mt-4 flex gap-2">
-                  <input
-                    type="text"
-                    value={newAmenityInput}
-                    onChange={(e) => setNewAmenityInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addCustomAmenity())}
-                    placeholder="Nhập tiện nghi khác..."
-                    className="flex-1 rounded-xl border border-gray-300 px-3.5 py-2 text-xs focus:border-black focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={addCustomAmenity}
-                    className="inline-flex items-center gap-1 rounded-xl bg-gray-100 px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200"
+              <div className="rounded-2xl border border-gray-200 bg-gray-50/70 p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-900">Tiện nghi đi kèm theo loại phòng</h4>
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      Tiện nghi được quản lý tập trung theo loại phòng, không tùy chỉnh riêng từng phòng.
+                    </p>
+                  </div>
+                  <Link
+                    to="/manager/room-types"
+                    className="text-xs font-semibold text-[var(--color-primary)] hover:underline"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Thêm</span>
-                  </button>
+                    Chỉnh tại Loại phòng →
+                  </Link>
                 </div>
+                {getSelectedRoomTypeAmenities(editForm.roomTypeId).length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {getSelectedRoomTypeAmenities(editForm.roomTypeId).map((item) => (
+                      <AmenityBadge key={item} name={item} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">Loại phòng này chưa thiết lập tiện nghi.</p>
+                )}
               </div>
 
               </div>

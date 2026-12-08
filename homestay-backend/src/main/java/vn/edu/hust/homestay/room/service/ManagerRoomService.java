@@ -89,12 +89,13 @@ public class ManagerRoomService {
                 pageable
         );
 
-        Map<Long, String> roomTypeNameMap = roomTypeRepository.findByHomestayIdOrderByNameAsc(homestayId)
+        Map<Long, RoomType> roomTypeMap = roomTypeRepository.findByHomestayIdOrderByNameAsc(homestayId)
                 .stream()
-                .collect(Collectors.toMap(RoomType::getId, RoomType::getName, (a, b) -> a));
+                .collect(Collectors.toMap(RoomType::getId, rt -> rt, (a, b) -> a));
 
         List<ManagerRoomSummaryResponse> items = page.getContent().stream()
                 .map(room -> {
+                    RoomType rt = roomTypeMap.get(room.getRoomTypeId());
                     String coverUrl = mediaRepository
                             .findFirstByOwnerTypeAndOwnerIdOrderBySortOrderAsc(OwnerType.ROOM, room.getId())
                             .map(Media::getUrl)
@@ -108,9 +109,9 @@ public class ManagerRoomService {
                             .id(room.getId())
                             .name(room.getName())
                             .roomTypeId(room.getRoomTypeId())
-                            .roomTypeName(roomTypeNameMap.getOrDefault(room.getRoomTypeId(), "Không xác định"))
+                            .roomTypeName(rt != null ? rt.getName() : "Không xác định")
                             .maxGuests(room.getMaxGuests() != null ? room.getMaxGuests().intValue() : null)
-                            .amenities(parseAmenities(room.getAmenities()))
+                            .amenities(parseAmenities(rt != null ? rt.getAmenities() : null))
                             .status(room.getStatus())
                             .statusReason(room.getStatusReason())
                             .coverImageUrl(coverUrl)
@@ -146,11 +147,10 @@ public class ManagerRoomService {
         room.setName(trimmedName);
         room.setDescription(req.getDescription());
         room.setMaxGuests(req.getMaxGuests());
-        room.setAmenities(serializeAmenities(req.getAmenities()));
         room.setStatus(RoomStatus.ACTIVE);
 
         Room saved = roomRepository.save(room);
-        return toDetailResponse(saved, roomType.getName());
+        return toDetailResponse(saved, roomType);
     }
 
     /** API-MGR-04: Tạo phòng và các ảnh kèm theo trong cùng một transaction. */
@@ -190,7 +190,7 @@ public class ManagerRoomService {
         }
 
         RoomType roomType = roomTypeRepository.findById(room.getRoomTypeId()).orElse(null);
-        return toDetailResponse(room, roomType != null ? roomType.getName() : null);
+        return toDetailResponse(room, roomType);
     }
 
     /** API-PRICE-01: Lấy giá BASE đã được duyệt cho một đêm của phòng. */
@@ -268,17 +268,14 @@ public class ManagerRoomService {
             room.setMaxGuests(req.getMaxGuests());
         }
 
-        // 4. Cập nhật mô tả & tiện nghi
+        // 4. Cập nhật mô tả (tiện nghi kế thừa hoàn toàn từ loại phòng)
         if (req.getDescription() != null) {
             room.setDescription(req.getDescription());
-        }
-        if (req.getAmenities() != null) {
-            room.setAmenities(serializeAmenities(req.getAmenities()));
         }
 
         Room saved = roomRepository.save(room);
         RoomType rt = roomTypeRepository.findById(saved.getRoomTypeId()).orElse(null);
-        return toDetailResponse(saved, rt != null ? rt.getName() : null);
+        return toDetailResponse(saved, rt);
     }
 
     /**
@@ -346,19 +343,7 @@ public class ManagerRoomService {
         }
     }
 
-    private String serializeAmenities(List<String> amenities) {
-        if (amenities == null) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(amenities);
-        } catch (Exception e) {
-            log.warn("Không thể serialize amenities JSON: {}", e.getMessage());
-            return "[]";
-        }
-    }
-
-    private ManagerRoomDetailResponse toDetailResponse(Room room, String roomTypeName) {
+    private ManagerRoomDetailResponse toDetailResponse(Room room, RoomType roomType) {
         List<ManagerMediaResponse> mediaList = mediaRepository
                 .findByOwnerTypeAndOwnerIdOrderBySortOrderAsc(OwnerType.ROOM, room.getId())
                 .stream()
@@ -374,11 +359,11 @@ public class ManagerRoomService {
                 .id(room.getId())
                 .homestayId(room.getHomestayId())
                 .roomTypeId(room.getRoomTypeId())
-                .roomTypeName(roomTypeName)
+                .roomTypeName(roomType != null ? roomType.getName() : null)
                 .name(room.getName())
                 .description(room.getDescription())
                 .maxGuests(room.getMaxGuests() != null ? room.getMaxGuests().intValue() : null)
-                .amenities(parseAmenities(room.getAmenities()))
+                .amenities(parseAmenities(roomType != null ? roomType.getAmenities() : null))
                 .status(room.getStatus())
                 .statusReason(room.getStatusReason())
                 .media(mediaList)

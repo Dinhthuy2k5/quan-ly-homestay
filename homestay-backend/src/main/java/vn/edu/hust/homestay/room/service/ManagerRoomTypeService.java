@@ -1,5 +1,8 @@
 package vn.edu.hust.homestay.room.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hust.homestay.auth.security.UserPrincipal;
@@ -10,14 +13,19 @@ import vn.edu.hust.homestay.room.entity.RoomType;
 import vn.edu.hust.homestay.room.repository.RoomRepository;
 import vn.edu.hust.homestay.room.repository.RoomTypeRepository;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class ManagerRoomTypeService {
 
+    private static final Logger log = LoggerFactory.getLogger(ManagerRoomTypeService.class);
+
     private final RoomTypeRepository roomTypeRepository;
     private final RoomRepository roomRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public ManagerRoomTypeService(RoomTypeRepository roomTypeRepository, RoomRepository roomRepository) {
         this.roomTypeRepository = roomTypeRepository;
@@ -44,6 +52,7 @@ public class ManagerRoomTypeService {
         roomType.setHomestayId(homestayId);
         roomType.setName(name);
         roomType.setDescription(trimToNull(request.getDescription()));
+        roomType.setAmenities(serializeAmenities(request.getAmenities()));
         return RoomTypePublicResponse.from(roomTypeRepository.save(roomType));
     }
 
@@ -63,6 +72,9 @@ public class ManagerRoomTypeService {
 
         roomType.setName(name);
         roomType.setDescription(trimToNull(request.getDescription()));
+        if (request.getAmenities() != null) {
+            roomType.setAmenities(serializeAmenities(request.getAmenities()));
+        }
         return RoomTypePublicResponse.from(roomTypeRepository.save(roomType));
     }
 
@@ -93,5 +105,26 @@ public class ManagerRoomTypeService {
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /** Chuẩn hóa danh sách tiện nghi (cắt khoảng trắng, bỏ rỗng & trùng) rồi chuyển thành JSON array. */
+    private String serializeAmenities(List<String> amenities) {
+        Set<String> normalized = new LinkedHashSet<>();
+        if (amenities != null) {
+            for (String item : amenities) {
+                if (item != null) {
+                    String trimmed = item.trim();
+                    if (!trimmed.isEmpty()) {
+                        normalized.add(trimmed);
+                    }
+                }
+            }
+        }
+        try {
+            return objectMapper.writeValueAsString(normalized);
+        } catch (Exception e) {
+            log.warn("Không thể serialize amenities JSON của loại phòng: {}", e.getMessage());
+            return "[]";
+        }
     }
 }

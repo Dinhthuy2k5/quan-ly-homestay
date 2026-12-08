@@ -8,6 +8,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.util.List;
+
 @Getter
 @Setter
 @NoArgsConstructor
@@ -19,4 +21,6 @@ public class SaveRoomTypeRequest {
 
     @Size(max = ROOM_TYPE_DESCRIPTION_MAX_LENGTH, message = "Mô tả không được vượt quá " + ROOM_TYPE_DESCRIPTION_MAX_LENGTH + " ký tự")
     private String description;
+
+    private List<String> amenities;
 }
