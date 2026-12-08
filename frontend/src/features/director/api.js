@@ -31,7 +31,8 @@ export async function getDirectorHomestaysApi({
 }
 
 /**
- * API-DIR-HS-01 (POST): Tạo cơ sở homestay mới (bắt buộc hotlinePhone, mặc định ACTIVE).
+ * API-DIR-HS-01 (POST): Tạo cơ sở homestay mới (bắt buộc hotlinePhone, mặc định ACTIVE,
+ * hỗ trợ tùy chọn gán managerId ngay trong cùng transaction).
  */
 export async function createDirectorHomestayApi({
   name,
@@ -39,14 +40,20 @@ export async function createDirectorHomestayApi({
   address,
   hotlinePhone,
   description,
+  managerId,
 }) {
-  const res = await apiClient.post('/director/homestays', {
+  const payload = {
     name: name?.trim(),
     province: province?.trim(),
     address: address?.trim(),
     hotlinePhone: hotlinePhone?.trim(),
     description: description?.trim() ? description.trim() : null,
-  });
+  };
+  if (managerId !== undefined && managerId !== null && String(managerId).trim() !== '') {
+    payload.managerId = Number(managerId);
+  }
+
+  const res = await apiClient.post('/director/homestays', payload);
   return res.data?.data || null;
 }
 

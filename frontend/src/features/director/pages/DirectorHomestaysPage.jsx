@@ -175,7 +175,13 @@ export function DirectorHomestaysPage() {
     setFormModal({ open: false, mode: 'create', homestay: null });
     if (mode === 'create') {
       setPage(0);
-      setSuccessMessage(`Đã tạo cơ sở homestay "${saved?.name || ''}" thành công.`);
+      if (saved?.manager?.fullName) {
+        setSuccessMessage(
+          `Đã tạo cơ sở homestay "${saved?.name || ''}" và phân công quản lý ${saved.manager.fullName} thành công.`
+        );
+      } else {
+        setSuccessMessage(`Đã tạo cơ sở homestay "${saved?.name || ''}" thành công.`);
+      }
     } else {
       setSuccessMessage(`Đã cập nhật thông tin cơ sở "${saved?.name || ''}".`);
     }

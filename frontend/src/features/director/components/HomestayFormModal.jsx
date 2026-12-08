@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Building2, Save, X } from 'lucide-react';
-import { createDirectorHomestayApi, updateDirectorHomestayApi } from '../api';
+import { AlertCircle, Building2, Save, UserCheck, X } from 'lucide-react';
+import {
+  createDirectorHomestayApi,
+  getDirectorManagersApi,
+  updateDirectorHomestayApi,
+} from '../api';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import { getErrorMessage } from '../../../lib/errors';
 import { validateHotlinePhone } from '../../../lib/validation';
@@ -11,6 +15,7 @@ const INITIAL_FORM = {
   address: '',
   hotlinePhone: '',
   description: '',
+  managerId: '',
 };
 
 /**
@@ -34,6 +39,43 @@ export function HomestayFormModal({ mode = 'create', homestay = null, onClose, o
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Danh sách tài khoản Manager sẵn sàng (ACTIVE & chưa phụ trách cơ sở nào) khi tạo mới
+  const [availableManagers, setAvailableManagers] = useState([]);
+  const [loadingManagers, setLoadingManagers] = useState(!isEdit);
+  const [managersError, setManagersError] = useState('');
+
+  useEffect(() => {
+    if (isEdit) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function fetchAvailableManagers() {
+      setLoadingManagers(true);
+      setManagersError('');
+      try {
+        const list = await getDirectorManagersApi({
+          status: 'ACTIVE',
+          unassignedOnly: true,
+          signal,
+        });
+        if (!signal.aborted) {
+          setAvailableManagers(list);
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          setManagersError(getErrorMessage(err) || 'Không thể tải danh sách quản lý trống.');
+        }
+      } finally {
+        if (!signal.aborted) {
+          setLoadingManagers(false);
+        }
+      }
+    }
+
+    fetchAvailableManagers();
+    return () => controller.abort();
+  }, [isEdit]);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -127,7 +169,10 @@ export function HomestayFormModal({ mode = 'create', homestay = null, onClose, o
         }
         saved = await updateDirectorHomestayApi(homestay.id, patch);
       } else {
-        saved = await createDirectorHomestayApi(trimmedValues);
+        saved = await createDirectorHomestayApi({
+          ...trimmedValues,
+          managerId: form.managerId ? Number(form.managerId) : null,
+        });
       }
 
       onSaved?.(saved, isEdit ? 'edit' : 'create');
@@ -314,6 +359,53 @@ export function HomestayFormModal({ mode = 'create', homestay = null, onClose, o
             />
             <p className="mt-1 text-[11px] text-[var(--color-muted)]">Tối đa 2.000 ký tự.</p>
           </div>
+
+          {!isEdit && (
+            <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/50 p-4">
+              <label
+                htmlFor="dir-hs-manager"
+                className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[var(--color-ink)]"
+              >
+                <UserCheck className="h-3.5 w-3.5 text-[var(--color-primary)]" aria-hidden="true" />
+                <span>Quản lý phụ trách (tùy chọn)</span>
+              </label>
+
+              <select
+                id="dir-hs-manager"
+                name="managerId"
+                value={form.managerId}
+                onChange={handleChange}
+                disabled={submitting || loadingManagers}
+                className="h-11 w-full rounded-xl border border-[var(--color-border)] bg-white px-3.5 text-sm text-[var(--color-ink)] outline-none transition focus:border-[var(--color-ink)] disabled:bg-[var(--color-surface-soft)] disabled:opacity-70"
+              >
+                <option value="">
+                  {loadingManagers
+                    ? 'Đang tải danh sách quản lý sẵn sàng...'
+                    : 'Chưa gán quản lý (có thể phân công sau)'}
+                </option>
+                {availableManagers.map((mgr) => (
+                  <option key={mgr.id} value={String(mgr.id)}>
+                    {mgr.fullName} — {mgr.email}
+                    {mgr.phone ? ` (${mgr.phone})` : ''}
+                  </option>
+                ))}
+              </select>
+
+              {managersError ? (
+                <p className="mt-1.5 text-xs text-amber-700">
+                  {managersError} Bạn vẫn có thể tạo cơ sở trước rồi gán quản lý sau.
+                </p>
+              ) : !loadingManagers && availableManagers.length === 0 ? (
+                <p className="mt-1.5 text-[11px] text-[var(--color-muted)]">
+                  Hiện chưa có tài khoản Quản lý nào đang hoạt động và chưa phụ trách cơ sở. Bạn có thể tạo cơ sở trước rồi phân công sau.
+                </p>
+              ) : (
+                <p className="mt-1.5 text-[11px] text-[var(--color-muted)]">
+                  Chỉ hiển thị các tài khoản Quản lý đang hoạt động (ACTIVE) và chưa phụ trách cơ sở nào khác.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Footer actions */}
           <div className="flex items-center justify-end gap-2.5 border-t border-[var(--color-border)] pt-4">
