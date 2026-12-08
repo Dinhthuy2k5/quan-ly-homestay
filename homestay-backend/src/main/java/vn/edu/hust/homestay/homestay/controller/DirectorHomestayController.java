@@ -70,9 +70,9 @@ public class DirectorHomestayController {
         return ResponseEntity.ok(ApiResponse.ok(result.getItems(), meta));
     }
 
-    /** API-DIR-HS-01: Tạo mới cơ sở homestay (bắt buộc hotlinePhone, mặc định ACTIVE). */
+    /** API-DIR-HS-01: Tạo mới cơ sở homestay (bắt buộc hotlinePhone, mặc định ACTIVE, hỗ trợ tùy chọn gán managerId ngay). */
     @PostMapping
-    @Operation(summary = "API-DIR-HS-01: Tạo mới cơ sở homestay")
+    @Operation(summary = "API-DIR-HS-01: Tạo mới cơ sở homestay (hỗ trợ gán quản lý tùy chọn)")
     public ResponseEntity<ApiResponse<DirectorHomestayResponse>> createHomestay(
             @Valid @RequestBody CreateDirectorHomestayRequest request
     ) {

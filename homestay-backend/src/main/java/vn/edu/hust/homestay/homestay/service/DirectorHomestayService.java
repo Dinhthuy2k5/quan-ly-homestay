@@ -131,7 +131,8 @@ public class DirectorHomestayService {
     }
 
     /**
-     * API-DIR-HS-01 (POST): Tạo mới một cơ sở homestay (mặc định trạng thái ACTIVE).
+     * API-DIR-HS-01 (POST): Tạo mới một cơ sở homestay (mặc định trạng thái ACTIVE),
+     * hỗ trợ tùy chọn gán luôn Manager (ACTIVE, chưa phụ trách cơ sở khác) trong cùng transaction.
      */
     @Transactional
     public DirectorHomestayResponse createHomestay(CreateDirectorHomestayRequest request) {
@@ -140,12 +141,23 @@ public class DirectorHomestayService {
         String address = request.getAddress().trim();
         String hotlinePhone = request.getHotlinePhone().trim();
         String description = normalizeOptionalText(request.getDescription());
+        Long targetManagerId = request.getManagerId();
+
+        if (targetManagerId != null && targetManagerId <= 0) {
+            throw BusinessException.badRequest("VALIDATION_ERROR", "Mã Manager không hợp lệ");
+        }
 
         if (homestayRepository.existsByProvinceIgnoreCaseAndNameIgnoreCase(province, name)) {
             throw BusinessException.conflict(
                     "HOMESTAY_NAME_EXISTS",
                     "Tên homestay đã tồn tại tại tỉnh/thành phố này"
             );
+        }
+
+        // Khóa và xác thực Manager trước khi tạo homestay để đảm bảo rollback sạch nếu không hợp lệ
+        User targetManager = null;
+        if (targetManagerId != null) {
+            targetManager = loadAndValidateAssignableManager(targetManagerId, null, null);
         }
 
         Homestay homestay = new Homestay();
@@ -157,7 +169,14 @@ public class DirectorHomestayService {
         homestay.setStatus(HomestayStatus.ACTIVE);
 
         Homestay saved = saveWithUniqueNameGuard(homestay);
-        return DirectorHomestayResponse.from(saved, null, 0L, 0L);
+
+        User assignedManager = null;
+        if (targetManager != null) {
+            targetManager.setHomestayId(saved.getId());
+            assignedManager = saveUserWithUniqueHomestayGuard(targetManager);
+        }
+
+        return DirectorHomestayResponse.from(saved, assignedManager, 0L, 0L);
     }
 
     /**
@@ -344,8 +363,39 @@ public class DirectorHomestayService {
         }
 
         // Nhánh 2: Gán hoặc thay thế Manager mới
-        User targetUser = (currentManager != null && currentManager.getId().equals(targetManagerId))
-                ? currentManager
+        User targetUser = loadAndValidateAssignableManager(targetManagerId, currentManager, homestayId);
+
+        // Idempotent nếu Manager đích vốn đang phụ trách đúng homestay này
+        if (homestayId.equals(targetUser.getHomestayId())) {
+            return new AssignHomestayManagerResponse(
+                    homestayId,
+                    targetUser.getId(),
+                    AssignedManagerSummary.from(targetUser)
+            );
+        }
+
+        // Nếu homestay đang có Manager M1 khác, gỡ M1 và flush NULL trước để giải phóng UNIQUE uq_users_homestay
+        if (currentManager != null) {
+            currentManager.setHomestayId(null);
+            userRepository.saveAndFlush(currentManager);
+        }
+
+        targetUser.setHomestayId(homestayId);
+        User savedTarget = saveUserWithUniqueHomestayGuard(targetUser);
+        return new AssignHomestayManagerResponse(
+                homestayId,
+                savedTarget.getId(),
+                AssignedManagerSummary.from(savedTarget)
+        );
+    }
+
+    /**
+     * Khóa dòng tài khoản Manager đích (FOR UPDATE) và kiểm tra toàn bộ điều kiện gán cơ sở:
+     * tồn tại, đúng vai trò MANAGER, đang ACTIVE và chưa phụ trách cơ sở nào khác.
+     */
+    private User loadAndValidateAssignableManager(Long targetManagerId, User alreadyLockedCurrentManager, Long targetHomestayId) {
+        User targetUser = (alreadyLockedCurrentManager != null && alreadyLockedCurrentManager.getId().equals(targetManagerId))
+                ? alreadyLockedCurrentManager
                 : userRepository.findByIdForUpdate(targetManagerId)
                         .orElseThrow(() -> BusinessException.notFound(
                                 "USER_NOT_FOUND",
@@ -365,17 +415,7 @@ public class DirectorHomestayService {
             );
         }
 
-        // Idempotent nếu Manager đích vốn đang phụ trách đúng homestay này
-        if (homestayId.equals(targetUser.getHomestayId())) {
-            return new AssignHomestayManagerResponse(
-                    homestayId,
-                    targetUser.getId(),
-                    AssignedManagerSummary.from(targetUser)
-            );
-        }
-
-        // Chặn nếu Manager đích đang phụ trách một cơ sở khác (giữ nguyên quan hệ 1-1)
-        if (targetUser.getHomestayId() != null) {
+        if (targetUser.getHomestayId() != null && !Objects.equals(targetHomestayId, targetUser.getHomestayId())) {
             String otherName = homestayRepository.findById(targetUser.getHomestayId())
                     .map(Homestay::getName)
                     .orElse("cơ sở #" + targetUser.getHomestayId());
@@ -385,19 +425,7 @@ public class DirectorHomestayService {
             );
         }
 
-        // Nếu homestay đang có Manager M1 khác, gỡ M1 và flush NULL trước để giải phóng UNIQUE uq_users_homestay
-        if (currentManager != null) {
-            currentManager.setHomestayId(null);
-            userRepository.saveAndFlush(currentManager);
-        }
-
-        targetUser.setHomestayId(homestayId);
-        User savedTarget = saveUserWithUniqueHomestayGuard(targetUser);
-        return new AssignHomestayManagerResponse(
-                homestayId,
-                savedTarget.getId(),
-                AssignedManagerSummary.from(savedTarget)
-        );
+        return targetUser;
     }
 
     private User saveUserWithUniqueHomestayGuard(User user) {

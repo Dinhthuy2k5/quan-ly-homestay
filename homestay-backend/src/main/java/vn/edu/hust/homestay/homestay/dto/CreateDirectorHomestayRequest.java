@@ -49,4 +49,7 @@ public class CreateDirectorHomestayRequest {
 
     @Size(max = HOMESTAY_DESCRIPTION_MAX_LENGTH, message = "Mô tả homestay không được vượt quá " + HOMESTAY_DESCRIPTION_MAX_LENGTH + " ký tự")
     private String description;
+
+    /** Tùy chọn: ID tài khoản Manager (ACTIVE, chưa phụ trách cơ sở nào) để gán ngay khi tạo cơ sở. */
+    private Long managerId;
 }

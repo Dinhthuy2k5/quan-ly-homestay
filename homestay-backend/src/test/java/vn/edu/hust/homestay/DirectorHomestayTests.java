@@ -153,6 +153,114 @@ class DirectorHomestayTests {
     }
 
     @Test
+    @DisplayName("API-DIR-HS-01 (POST): Director tạo homestay kèm gán Manager hợp lệ ngay trong cùng transaction")
+    void createHomestayWithManagerAssignsAtomically() throws Exception {
+        String uniqueSuffix = UUID.randomUUID().toString().substring(0, 8);
+        User freeManager = createUser(Role.MANAGER, UserStatus.ACTIVE, null);
+
+        CreateDirectorHomestayRequest request = CreateDirectorHomestayRequest.builder()
+                .name("Hà Giang Loft " + uniqueSuffix)
+                .province("Hà Giang")
+                .address("Đồng Văn, Hà Giang")
+                .hotlinePhone("02193881234")
+                .description("Cơ sở mới gán quản lý ngay lúc tạo")
+                .managerId(freeManager.getId())
+                .build();
+
+        String responseBody = mockMvc.perform(post("/api/v1/director/homestays")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.id", notNullValue()))
+                .andExpect(jsonPath("$.data.name", is("Hà Giang Loft " + uniqueSuffix)))
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.manager.id", is(freeManager.getId().intValue())))
+                .andExpect(jsonPath("$.data.manager.fullName", is(freeManager.getFullName())))
+                .andExpect(jsonPath("$.data.manager.email", is(freeManager.getEmail())))
+                .andExpect(jsonPath("$.data.manager.status", is("ACTIVE")))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        Long createdHomestayId = objectMapper.readTree(responseBody).path("data").path("id").asLong();
+        User reloadedManager = userRepository.findById(freeManager.getId()).orElseThrow();
+        assertEquals(createdHomestayId, reloadedManager.getHomestayId());
+    }
+
+    @Test
+    @DisplayName("API-DIR-HS-01 (POST): tạo homestay với managerId không hợp lệ/đang khóa/đã gán cơ sở khác phải từ chối và không tạo homestay")
+    void createHomestayWithInvalidManagerRejectsAndDoesNotCreateHomestay() throws Exception {
+        String uniqueSuffix = UUID.randomUUID().toString().substring(0, 8);
+        Homestay existingHs = createHomestayEntity(
+                "Cơ sở Đang Hoạt Động " + uniqueSuffix, "Lâm Đồng", "Đà Lạt", "02633881234", HomestayStatus.ACTIVE);
+        User busyManager = createUser(Role.MANAGER, UserStatus.ACTIVE, existingHs.getId());
+        User lockedManager = createUser(Role.MANAGER, UserStatus.LOCKED, null);
+
+        // 1. managerId <= 0 -> 400 VALIDATION_ERROR
+        String name1 = "Rollback HS 1 " + uniqueSuffix;
+        CreateDirectorHomestayRequest invalidIdReq = CreateDirectorHomestayRequest.builder()
+                .name(name1).province("Lâm Đồng").address("Đà Lạt").hotlinePhone("02633881111").managerId(0L).build();
+        mockMvc.perform(post("/api/v1/director/homestays")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalidIdReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+        assertEquals(false, homestayRepository.existsByProvinceIgnoreCaseAndNameIgnoreCase("Lâm Đồng", name1));
+
+        // 2. managerId không tồn tại -> 404 USER_NOT_FOUND
+        String name2 = "Rollback HS 2 " + uniqueSuffix;
+        CreateDirectorHomestayRequest notFoundReq = CreateDirectorHomestayRequest.builder()
+                .name(name2).province("Lâm Đồng").address("Đà Lạt").hotlinePhone("02633882222").managerId(999_999_999L).build();
+        mockMvc.perform(post("/api/v1/director/homestays")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(notFoundReq)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("USER_NOT_FOUND")));
+        assertEquals(false, homestayRepository.existsByProvinceIgnoreCaseAndNameIgnoreCase("Lâm Đồng", name2));
+
+        // 3. Tài khoản không phải vai trò MANAGER -> 400 USER_NOT_MANAGER
+        String name3 = "Rollback HS 3 " + uniqueSuffix;
+        CreateDirectorHomestayRequest nonManagerReq = CreateDirectorHomestayRequest.builder()
+                .name(name3).province("Lâm Đồng").address("Đà Lạt").hotlinePhone("02633883333").managerId(customer.getId()).build();
+        mockMvc.perform(post("/api/v1/director/homestays")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(nonManagerReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("USER_NOT_MANAGER")));
+        assertEquals(false, homestayRepository.existsByProvinceIgnoreCaseAndNameIgnoreCase("Lâm Đồng", name3));
+
+        // 4. Manager đang bị khóa -> 409 ACCOUNT_LOCKED
+        String name4 = "Rollback HS 4 " + uniqueSuffix;
+        CreateDirectorHomestayRequest lockedReq = CreateDirectorHomestayRequest.builder()
+                .name(name4).province("Lâm Đồng").address("Đà Lạt").hotlinePhone("02633884444").managerId(lockedManager.getId()).build();
+        mockMvc.perform(post("/api/v1/director/homestays")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(lockedReq)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("ACCOUNT_LOCKED")));
+        assertEquals(false, homestayRepository.existsByProvinceIgnoreCaseAndNameIgnoreCase("Lâm Đồng", name4));
+
+        // 5. Manager đang phụ trách cơ sở khác -> 409 HOMESTAY_ALREADY_ASSIGNED
+        String name5 = "Rollback HS 5 " + uniqueSuffix;
+        CreateDirectorHomestayRequest busyReq = CreateDirectorHomestayRequest.builder()
+                .name(name5).province("Lâm Đồng").address("Đà Lạt").hotlinePhone("02633885555").managerId(busyManager.getId()).build();
+        mockMvc.perform(post("/api/v1/director/homestays")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(busyReq)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("HOMESTAY_ALREADY_ASSIGNED")));
+        assertEquals(false, homestayRepository.existsByProvinceIgnoreCaseAndNameIgnoreCase("Lâm Đồng", name5));
+        assertEquals(existingHs.getId(), userRepository.findById(busyManager.getId()).orElseThrow().getHomestayId());
+    }
+
+    @Test
     @DisplayName("API-DIR-HS-01 (POST): trùng (province, name) trả 409 HOMESTAY_NAME_EXISTS; thiếu/sai hotline trả 400 VALIDATION_ERROR")
     void createHomestayRejectsDuplicateNameAndInvalidInput() throws Exception {
         String uniqueSuffix = UUID.randomUUID().toString().substring(0, 8);
