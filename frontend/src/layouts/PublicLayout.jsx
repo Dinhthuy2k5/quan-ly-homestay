@@ -15,7 +15,9 @@ export function PublicLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const isInternalRoute =
-    location.pathname.startsWith('/manager') || location.pathname.startsWith('/director');
+    location.pathname.startsWith('/manager') ||
+    location.pathname.startsWith('/director') ||
+    location.pathname.startsWith('/admin');
   const { user, isAuthenticated, logout } = useAuth();
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -181,9 +183,9 @@ export function PublicLayout() {
                       <Link
                         to="/admin/users"
                         onClick={() => setMenuOpen(false)}
-                        className="block rounded-[var(--radius-sm)] px-3 py-2.5 text-sm font-semibold text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] transition-colors"
+                        className="block rounded-[var(--radius-sm)] px-3 py-2.5 text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-surface-soft)] transition-colors"
                       >
-                        Quản trị hệ thống
+                        Khu vực Quản trị viên
                       </Link>
                     )}
 

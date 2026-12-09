@@ -88,6 +88,9 @@ public class SecurityConfig {
                 // Director APIs (reports, company policies, audit history)
                 .requestMatchers("/api/v1/director/**").hasRole("DIRECTOR")
 
+                // Admin APIs (quản trị tài khoản & định danh)
+                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+
                 // Mọi request còn lại yêu cầu đăng nhập
                 .anyRequest().authenticated()
             )

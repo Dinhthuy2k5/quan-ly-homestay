@@ -1,6 +1,8 @@
 package vn.edu.hust.homestay.auth.repository;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -64,5 +66,27 @@ public interface UserRepository extends JpaRepository<User, Long> {
             @Param("status") UserStatus status,
             @Param("unassignedOnly") boolean unassignedOnly,
             @Param("keyword") String keyword
+    );
+
+    /**
+     * API-ADM-01: Tra cứu danh sách toàn bộ tài khoản (cả 4 vai trò) cho Admin,
+     * hỗ trợ lọc theo role, status, tìm kiếm theo tên/email/SĐT và phân trang.
+     */
+    @Query("""
+        SELECT u FROM User u
+        WHERE (:role IS NULL OR u.role = :role)
+          AND (:status IS NULL OR u.status = :status)
+          AND (:keyword IS NULL OR (
+                LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                OR LOWER(u.email) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                OR LOWER(COALESCE(u.phone, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+          ))
+        ORDER BY u.createdAt DESC, u.id DESC
+    """)
+    Page<User> searchUsersForAdmin(
+            @Param("role") Role role,
+            @Param("status") UserStatus status,
+            @Param("keyword") String keyword,
+            Pageable pageable
     );
 }

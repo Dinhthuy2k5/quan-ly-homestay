@@ -170,6 +170,7 @@ public class DirectorPolicyService {
         PolicySetting target;
         // Map: policyKey -> bản ghi PolicySetting trong cùng nhóm (dùng đối chiếu ràng buộc chéo)
         Map<String, PolicySetting> peerByKey;
+        // chỉ dành cho group BOOKING và STAY
         if (CROSS_KEY_LOCK_GROUPS.contains(policyGroup)) {
             List<PolicySetting> groupRows = policySettingRepository.findByPolicyGroupForUpdate(policyGroup);
             peerByKey = groupRows.stream()

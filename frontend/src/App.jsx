@@ -43,6 +43,8 @@ import DirectorHomestaysPage from './features/director/pages/DirectorHomestaysPa
 import DirectorPriceRequestsPage from './features/director/pages/DirectorPriceRequestsPage';
 import DirectorPoliciesPage from './features/director/pages/DirectorPoliciesPage';
 import DirectorReportsPage from './features/director/pages/DirectorReportsPage';
+import AdminLayout from './features/admin/layouts/AdminLayout';
+import AdminUsersPage from './features/admin/pages/AdminUsersPage';
 
 function SearchResultsRoute() {
   const location = useLocation();
@@ -167,6 +169,19 @@ export function App() {
               <Route path="homestays" element={<DirectorHomestaysPage />} />
               <Route path="price-requests" element={<DirectorPriceRequestsPage />} />
               <Route path="policies" element={<DirectorPoliciesPage />} />
+            </Route>
+
+            {/* Khu vực Quản trị viên (Admin: quản lý tài khoản toàn hệ thống) */}
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute allowedRoles={['ADMIN']}>
+                  <AdminLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route index element={<Navigate to="users" replace />} />
+              <Route path="users" element={<AdminUsersPage />} />
             </Route>
 
             {/* Trang 403 Forbidden */}
