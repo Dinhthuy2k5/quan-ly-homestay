@@ -7,6 +7,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.service.AdminUserService;
 import vn.edu.hust.homestay.common.response.ApiResponse;
 import vn.edu.hust.homestay.common.response.PageMeta;
@@ -25,6 +28,7 @@ import java.util.List;
  * Controller quản trị tài khoản toàn hệ thống dành riêng cho Quản trị viên (ADMIN):
  * - API-ADM-01: GET /api/v1/admin/users
  * - API-ADM-02: POST /api/v1/admin/users
+ * - API-ADM-03: PATCH /api/v1/admin/users/{userId}
  */
 @RestController
 @RequestMapping("/api/v1/admin/users")
@@ -71,5 +75,16 @@ public class AdminUserController {
     ) {
         AdminUserSummaryResponse created = adminUserService.createInternalUser(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(created));
+    }
+
+    /** API-ADM-03: Cập nhật thông tin cơ bản (họ tên, số điện thoại) của tài khoản. */
+    @PatchMapping("/{userId}")
+    @Operation(summary = "API-ADM-03: Cập nhật thông tin cơ bản của tài khoản")
+    public ResponseEntity<ApiResponse<AdminUserSummaryResponse>> updateUserBasicInfo(
+            @PathVariable Long userId,
+            @Valid @RequestBody UpdateAdminUserRequest request
+    ) {
+        AdminUserSummaryResponse updated = adminUserService.updateUserBasicInfo(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok(updated));
     }
 }

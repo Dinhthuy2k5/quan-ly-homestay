@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Edit3,
   Lock,
   Mail,
   Phone,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getAdminUsersApi } from '../api';
 import AdminCreateUserModal from '../components/AdminCreateUserModal';
+import AdminEditUserModal from '../components/AdminEditUserModal';
 import { getErrorMessage } from '../../../lib/errors';
 
 const CARD_CLASS =
@@ -172,6 +174,7 @@ export function AdminUsersPage() {
   // Thông báo & hộp thoại
   const [successMessage, setSuccessMessage] = useState('');
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
 
   // Tự ẩn thông báo thành công sau 4.5 giây
   useEffect(() => {
@@ -284,6 +287,14 @@ export function AdminUsersPage() {
     const roleLabel = ROLE_META[created?.role]?.label || created?.role || 'nội bộ';
     setSuccessMessage(
       `Đã tạo tài khoản ${roleLabel} "${created?.fullName || created?.email || ''}" thành công.`
+    );
+    setReloadKey((v) => v + 1);
+  };
+
+  const handleUserUpdated = (updated) => {
+    setEditingUser(null);
+    setSuccessMessage(
+      `Đã cập nhật thông tin tài khoản "${updated?.fullName || updated?.email || ''}" thành công.`
     );
     setReloadKey((v) => v + 1);
   };
@@ -554,7 +565,8 @@ export function AdminUsersPage() {
                     <th scope="col" className="px-4 py-3">Vai trò</th>
                     <th scope="col" className="px-4 py-3">Cơ sở phụ trách</th>
                     <th scope="col" className="px-4 py-3">Trạng thái</th>
-                    <th scope="col" className="px-5 py-3 text-right">Ngày tạo</th>
+                    <th scope="col" className="px-4 py-3">Ngày tạo</th>
+                    <th scope="col" className="px-5 py-3 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border)] text-sm">
@@ -611,8 +623,21 @@ export function AdminUsersPage() {
                         <UserStatusBadge status={u.status} />
                       </td>
 
-                      <td className="px-5 py-3.5 text-right text-xs text-[var(--color-muted)] tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3.5 text-xs text-[var(--color-muted)] tabular-nums whitespace-nowrap">
                         {formatDateTime(u.createdAt)}
+                      </td>
+
+                      <td className="px-5 py-3.5 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingUser(u)}
+                            className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Sửa</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -664,8 +689,18 @@ export function AdminUsersPage() {
                     </div>
                   )}
 
-                  <div className="text-[11px] text-[var(--color-muted)] tabular-nums">
-                    Tạo lúc: {formatDateTime(u.createdAt)}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-[var(--color-muted)] tabular-nums">
+                      Tạo lúc: {formatDateTime(u.createdAt)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUser(u)}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Sửa</span>
+                    </button>
                   </div>
                 </li>
               ))}
@@ -708,6 +743,15 @@ export function AdminUsersPage() {
         <AdminCreateUserModal
           onClose={() => setCreateModalOpen(false)}
           onCreated={handleUserCreated}
+        />
+      )}
+
+      {editingUser && (
+        <AdminEditUserModal
+          key={editingUser.id}
+          user={editingUser}
+          onClose={() => setEditingUser(null)}
+          onUpdated={handleUserUpdated}
         />
       )}
     </div>

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.entity.Role;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.entity.UserStatus;
@@ -33,12 +34,14 @@ import static vn.edu.hust.homestay.common.constant.ValidationConstants.MAX_PAGE_
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.MIN_PAGE_SIZE;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.PASSWORD_MAX_LENGTH;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.PASSWORD_MIN_LENGTH;
+import static vn.edu.hust.homestay.common.constant.ValidationConstants.USER_FULL_NAME_MAX_LENGTH;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.USER_PHONE_REGEX;
 
 /**
  * Service quản trị tài khoản hệ thống dành riêng cho Quản trị viên (ADMIN).
  * - API-ADM-01: GET /api/v1/admin/users (Danh sách toàn bộ tài khoản cả 4 vai trò).
  * - API-ADM-02: POST /api/v1/admin/users (Tạo tài khoản nội bộ: MANAGER, ADMIN, DIRECTOR).
+ * - API-ADM-03: PATCH /api/v1/admin/users/{userId} (Cập nhật thông tin cơ bản: họ tên, số điện thoại).
  */
 @Service
 public class AdminUserService {
@@ -161,6 +164,60 @@ public class AdminUserService {
         return AdminUserSummaryResponse.from(saved, null);
     }
 
+    /**
+     * API-ADM-03: Cập nhật thông tin cơ bản (họ tên, số điện thoại) cho bất kỳ tài khoản nào.
+     * - Không thay đổi email, vai trò, trạng thái hay homestayId.
+     * - Bắt buộc giữ SĐT hợp lệ đối với MANAGER và CUSTOMER (khớp constraint ck_users_manager_phone / ck_users_customer_phone).
+     * - Cho phép xóa SĐT (gửi chuỗi rỗng "") đối với ADMIN và DIRECTOR.
+     */
+    @Transactional
+    public AdminUserSummaryResponse updateUserBasicInfo(Long userId, UpdateAdminUserRequest request) {
+        if (userId == null || userId <= 0) {
+            throw BusinessException.badRequest("VALIDATION_ERROR", "Mã tài khoản không hợp lệ");
+        }
+        if (request == null || (request.getFullName() == null && request.getPhone() == null)) {
+            throw BusinessException.badRequest(
+                    "VALIDATION_ERROR",
+                    "Cần cung cấp ít nhất một thông tin (họ tên hoặc số điện thoại) để cập nhật"
+            );
+        }
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> BusinessException.notFound(
+                        "USER_NOT_FOUND",
+                        "Không tìm thấy tài khoản người dùng"
+                ));
+
+        if (request.getFullName() != null) {
+            String trimmedName = request.getFullName().trim();
+            if (trimmedName.isEmpty()) {
+                throw BusinessException.badRequest("VALIDATION_ERROR", "Họ và tên không được để trống");
+            }
+            if (trimmedName.length() > USER_FULL_NAME_MAX_LENGTH) {
+                throw BusinessException.badRequest(
+                        "VALIDATION_ERROR",
+                        "Họ và tên không được vượt quá " + USER_FULL_NAME_MAX_LENGTH + " ký tự"
+                );
+            }
+            user.setFullName(trimmedName);
+        }
+
+        if (request.getPhone() != null) {
+            boolean phoneRequired = user.getRole() == Role.MANAGER || user.getRole() == Role.CUSTOMER;
+            String normalizedPhone = normalizeAndValidatePhone(request.getPhone(), phoneRequired);
+            user.setPhone(normalizedPhone);
+        }
+
+        User saved = userRepository.saveAndFlush(user);
+        entityManager.refresh(saved);
+
+        Homestay assignedHomestay = (saved.getRole() == Role.MANAGER && saved.getHomestayId() != null)
+                ? homestayRepository.findById(saved.getHomestayId()).orElse(null)
+                : null;
+
+        return AdminUserSummaryResponse.from(saved, assignedHomestay);
+    }
+
     private Role parseInternalRole(String raw) {
         if (raw == null || raw.isBlank()) {
             throw BusinessException.badRequest(
@@ -193,7 +250,7 @@ public class AdminUserService {
             if (required) {
                 throw BusinessException.badRequest(
                         "VALIDATION_ERROR",
-                        "Số điện thoại là bắt buộc đối với tài khoản Quản lý cơ sở (MANAGER)"
+                        "Số điện thoại là bắt buộc đối với tài khoản Quản lý cơ sở (MANAGER) và Khách hàng (CUSTOMER)"
                 );
             }
             return null;
