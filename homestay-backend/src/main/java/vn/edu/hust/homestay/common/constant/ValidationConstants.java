@@ -13,6 +13,12 @@ public final class ValidationConstants {
 
     // --- XÁC THỰC & TÀI KHOẢN ---
     public static final int PASSWORD_MIN_LENGTH = 8;
+    public static final int PASSWORD_MAX_LENGTH = 100;
+    public static final int USER_EMAIL_MAX_LENGTH = 150;
+    public static final int USER_FULL_NAME_MAX_LENGTH = 100;
+    public static final int USER_PHONE_MAX_LENGTH = 20;
+    public static final String USER_EMAIL_REGEX = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$";
+    public static final String USER_PHONE_REGEX = "^0[0-9]{9}$";
 
     // --- HOMESTAY & PHÒNG ---
     public static final int HOMESTAY_NAME_MAX_LENGTH = 150;

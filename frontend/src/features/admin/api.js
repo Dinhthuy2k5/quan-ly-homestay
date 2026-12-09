@@ -30,3 +30,19 @@ export async function getAdminUsersApi({
     },
   };
 }
+
+/**
+ * API-ADM-02 (POST): Tạo mới tài khoản nội bộ (MANAGER, ADMIN, DIRECTOR).
+ * Không gán homestay trong API này; Giám đốc thực hiện phân công cơ sở cho Manager.
+ */
+export async function createAdminUserApi({ email, password, fullName, phone, role }) {
+  const trimmedPhone = phone?.trim();
+  const res = await apiClient.post('/admin/users', {
+    email: email?.trim().toLowerCase(),
+    password,
+    fullName: fullName?.trim(),
+    phone: trimmedPhone ? trimmedPhone : null,
+    role,
+  });
+  return res.data?.data || null;
+}

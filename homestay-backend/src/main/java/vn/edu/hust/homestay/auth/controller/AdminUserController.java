@@ -2,13 +2,18 @@ package vn.edu.hust.homestay.auth.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
+import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.service.AdminUserService;
 import vn.edu.hust.homestay.common.response.ApiResponse;
 import vn.edu.hust.homestay.common.response.PageMeta;
@@ -19,6 +24,7 @@ import java.util.List;
 /**
  * Controller quản trị tài khoản toàn hệ thống dành riêng cho Quản trị viên (ADMIN):
  * - API-ADM-01: GET /api/v1/admin/users
+ * - API-ADM-02: POST /api/v1/admin/users
  */
 @RestController
 @RequestMapping("/api/v1/admin/users")
@@ -55,5 +61,15 @@ public class AdminUserController {
                 .build();
 
         return ResponseEntity.ok(ApiResponse.ok(result.getItems(), meta));
+    }
+
+    /** API-ADM-02: Tạo mới tài khoản nội bộ (MANAGER, ADMIN, DIRECTOR), không gán homestay. */
+    @PostMapping
+    @Operation(summary = "API-ADM-02: Tạo tài khoản nội bộ (MANAGER, ADMIN, DIRECTOR)")
+    public ResponseEntity<ApiResponse<AdminUserSummaryResponse>> createInternalUser(
+            @Valid @RequestBody CreateAdminUserRequest request
+    ) {
+        AdminUserSummaryResponse created = adminUserService.createInternalUser(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(created));
     }
 }

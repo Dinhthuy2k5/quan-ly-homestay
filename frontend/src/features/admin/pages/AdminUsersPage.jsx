@@ -2,11 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Building2,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Lock,
   Mail,
   Phone,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -15,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getAdminUsersApi } from '../api';
+import AdminCreateUserModal from '../components/AdminCreateUserModal';
 import { getErrorMessage } from '../../../lib/errors';
 
 const CARD_CLASS =
@@ -166,6 +169,17 @@ export function AdminUsersPage() {
   const [page, setPage] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
 
+  // Thông báo & hộp thoại
+  const [successMessage, setSuccessMessage] = useState('');
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+
+  // Tự ẩn thông báo thành công sau 4.5 giây
+  useEffect(() => {
+    if (!successMessage) return undefined;
+    const timer = window.setTimeout(() => setSuccessMessage(''), 4500);
+    return () => window.clearTimeout(timer);
+  }, [successMessage]);
+
   // 1. Tải thống kê nhanh toàn hệ thống
   useEffect(() => {
     const controller = new AbortController();
@@ -264,6 +278,16 @@ export function AdminUsersPage() {
     setPage(0);
   };
 
+  const handleUserCreated = (created) => {
+    setCreateModalOpen(false);
+    setPage(0);
+    const roleLabel = ROLE_META[created?.role]?.label || created?.role || 'nội bộ';
+    setSuccessMessage(
+      `Đã tạo tài khoản ${roleLabel} "${created?.fullName || created?.email || ''}" thành công.`
+    );
+    setReloadKey((v) => v + 1);
+  };
+
   return (
     <div className="mx-auto max-w-[1500px] space-y-5 pb-10">
       {/* ── Header ── */}
@@ -292,8 +316,26 @@ export function AdminUsersPage() {
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Làm mới</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--color-primary-hover)] cursor-pointer"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Tạo tài khoản nội bộ</span>
+          </button>
         </div>
       </header>
+
+      {successMessage && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          <span>{successMessage}</span>
+        </div>
+      )}
 
       {error && (
         <div
@@ -661,6 +703,13 @@ export function AdminUsersPage() {
           </div>
         )}
       </section>
+
+      {createModalOpen && (
+        <AdminCreateUserModal
+          onClose={() => setCreateModalOpen(false)}
+          onCreated={handleUserCreated}
+        />
+      )}
     </div>
   );
 }

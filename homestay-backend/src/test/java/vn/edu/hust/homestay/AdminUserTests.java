@@ -1,16 +1,20 @@
 package vn.edu.hust.homestay;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.LoginRequest;
 import vn.edu.hust.homestay.auth.entity.Role;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.entity.UserStatus;
@@ -30,6 +34,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -48,6 +53,7 @@ class AdminUserTests {
     @Autowired private EntityManager entityManager;
 
     private MockMvc mockMvc;
+    private ObjectMapper objectMapper;
 
     private User admin;
     private User lockedAdmin;
@@ -66,6 +72,7 @@ class AdminUserTests {
         mockMvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(SecurityMockMvcConfigurers.springSecurity())
                 .build();
+        objectMapper = new ObjectMapper();
 
         admin = createUser("Admin Test", Role.ADMIN, UserStatus.ACTIVE, null, "0901000001");
         lockedAdmin = createUser("Locked Admin", Role.ADMIN, UserStatus.LOCKED, null, "0901000002");
@@ -219,21 +226,216 @@ class AdminUserTests {
     }
 
     @Test
-    @DisplayName("API-ADM-01 (RBAC): chỉ ADMIN đang ACTIVE được phép truy cập; chưa đăng nhập/LOCKED trả 401; vai trò khác trả 403")
+    @DisplayName("API-ADM-02 (POST): tạo tài khoản MANAGER (có SĐT), DIRECTOR (không SĐT), ADMIN thành công và đăng nhập được ngay")
+    void createInternalUserSuccessAndCanLogin() throws Exception {
+        String tag = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
+
+        // 1. Tạo MANAGER (bắt buộc SĐT, homestayId = null, status = ACTIVE)
+        String mgrEmail = "New.Mgr." + tag + "@homestay.vn";
+        CreateAdminUserRequest mgrReq = CreateAdminUserRequest.builder()
+                .email(mgrEmail)
+                .password("ManagerPass123!")
+                .fullName("  Nguyễn Văn Quản Lý  ")
+                .phone("0912345678")
+                .role("manager")
+                .build();
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(mgrReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.id", notNullValue()))
+                .andExpect(jsonPath("$.data.email", is(mgrEmail.toLowerCase())))
+                .andExpect(jsonPath("$.data.fullName", is("Nguyễn Văn Quản Lý")))
+                .andExpect(jsonPath("$.data.phone", is("0912345678")))
+                .andExpect(jsonPath("$.data.role", is("MANAGER")))
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.homestayId", nullValue()))
+                .andExpect(jsonPath("$.data.homestayName", nullValue()))
+                .andExpect(jsonPath("$.data.createdAt", notNullValue()));
+
+        // Kiểm chứng tài khoản mới tạo đăng nhập được bằng BCrypt password vừa cấp
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(mgrEmail.toLowerCase(), "ManagerPass123!"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken", notNullValue()))
+                .andExpect(jsonPath("$.data.user.role", is("MANAGER")));
+
+        // 2. Tạo DIRECTOR không cần SĐT (phone = null hợp lệ với @Pattern)
+        String dirEmail = "new.dir." + tag + "@homestay.vn";
+        CreateAdminUserRequest dirReq = CreateAdminUserRequest.builder()
+                .email(dirEmail)
+                .password("DirectorPass123!")
+                .fullName("Trần Giám Đốc Mới")
+                .phone(null)
+                .role("DIRECTOR")
+                .build();
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(dirReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.email", is(dirEmail)))
+                .andExpect(jsonPath("$.data.phone", nullValue()))
+                .andExpect(jsonPath("$.data.role", is("DIRECTOR")))
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")));
+
+        // 3. Tạo ADMIN có SĐT hợp lệ
+        String admEmail = "new.adm." + tag + "@homestay.vn";
+        CreateAdminUserRequest admReq = CreateAdminUserRequest.builder()
+                .email(admEmail)
+                .password("AdminPass123!")
+                .fullName("Lê Quản Trị Mới")
+                .phone("0987654321")
+                .role("ADMIN")
+                .build();
+
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(admReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.role", is("ADMIN")))
+                .andExpect(jsonPath("$.data.phone", is("0987654321")));
+    }
+
+    @Test
+    @DisplayName("API-ADM-02 (POST): từ chối tạo CUSTOMER, thiếu SĐT cho MANAGER, sai định dạng SĐT/mật khẩu và trùng email")
+    void createInternalUserRejectsInvalidRolePhonePasswordAndDuplicateEmail() throws Exception {
+        String tag = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
+
+        // 1. Tạo CUSTOMER -> 400 INVALID_INTERNAL_ROLE
+        CreateAdminUserRequest customerRoleReq = CreateAdminUserRequest.builder()
+                .email("cus." + tag + "@homestay.vn")
+                .password("Password123!")
+                .fullName("Khách Không Hợp Lệ")
+                .phone("0912345678")
+                .role("CUSTOMER")
+                .build();
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(customerRoleReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_INTERNAL_ROLE")));
+
+        // 2. Role không hợp lệ -> 400 VALIDATION_ERROR
+        CreateAdminUserRequest unknownRoleReq = CreateAdminUserRequest.builder()
+                .email("unk." + tag + "@homestay.vn")
+                .password("Password123!")
+                .fullName("Role Sai")
+                .phone("0912345678")
+                .role("SUPER_ADMIN")
+                .build();
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(unknownRoleReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // 3. MANAGER thiếu số điện thoại (null) -> 400 VALIDATION_ERROR (bảo vệ constraint ck_users_manager_phone)
+        CreateAdminUserRequest mgrNoPhoneReq = CreateAdminUserRequest.builder()
+                .email("mgr.nophone." + tag + "@homestay.vn")
+                .password("Password123!")
+                .fullName("Quản Lý Thiếu SĐT")
+                .phone(null)
+                .role("MANAGER")
+                .build();
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(mgrNoPhoneReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // 4. DIRECTOR nhập SĐT sai định dạng -> 400 VALIDATION_ERROR
+        CreateAdminUserRequest badPhoneReq = CreateAdminUserRequest.builder()
+                .email("dir.badphone." + tag + "@homestay.vn")
+                .password("Password123!")
+                .fullName("Giám Đốc SĐT Sai")
+                .phone("12345")
+                .role("DIRECTOR")
+                .build();
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(badPhoneReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // 5. Mật khẩu dưới 8 ký tự -> 400 VALIDATION_ERROR
+        CreateAdminUserRequest shortPassReq = CreateAdminUserRequest.builder()
+                .email("dir.short." + tag + "@homestay.vn")
+                .password("1234567")
+                .fullName("Mật Khẩu Ngắn")
+                .role("DIRECTOR")
+                .build();
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(shortPassReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // 6. Trùng email (không phân biệt hoa thường) -> 409 EMAIL_ALREADY_EXISTS
+        CreateAdminUserRequest dupEmailReq = CreateAdminUserRequest.builder()
+                .email(manager.getEmail().toUpperCase())
+                .password("Password123!")
+                .fullName("Trùng Email")
+                .phone("0912345678")
+                .role("MANAGER")
+                .build();
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(dupEmailReq)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("EMAIL_ALREADY_EXISTS")));
+    }
+
+    @Test
+    @DisplayName("API-ADM-01 & 02 (RBAC): chỉ ADMIN đang ACTIVE được phép truy cập; chưa đăng nhập/LOCKED trả 401; vai trò khác trả 403")
     void listUsersEnforcesAdminRoleOnly() throws Exception {
+        CreateAdminUserRequest sampleReq = CreateAdminUserRequest.builder()
+                .email("rbac." + UUID.randomUUID().toString().substring(0, 6) + "@homestay.vn")
+                .password("Password123!")
+                .fullName("RBAC Test")
+                .role("DIRECTOR")
+                .build();
+        String payload = objectMapper.writeValueAsString(sampleReq);
+
         // Chưa đăng nhập -> 401
         mockMvc.perform(get("/api/v1/admin/users"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
                 .andExpect(status().isUnauthorized());
 
         // Tài khoản ADMIN đang bị khóa -> 401
         mockMvc.perform(get("/api/v1/admin/users")
                         .header("Authorization", "Bearer " + lockedAdminToken))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + lockedAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isUnauthorized());
 
         // DIRECTOR, MANAGER, CUSTOMER -> 403
         for (String forbiddenToken : new String[]{directorToken, managerToken, customerToken}) {
             mockMvc.perform(get("/api/v1/admin/users")
                             .header("Authorization", "Bearer " + forbiddenToken))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/admin/users")
+                            .header("Authorization", "Bearer " + forbiddenToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
                     .andExpect(status().isForbidden());
         }
 

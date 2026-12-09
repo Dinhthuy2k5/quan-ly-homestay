@@ -86,6 +86,8 @@ export const ERROR_MESSAGES = {
   SERVICE_ALREADY_USED: 'Dịch vụ đã được sử dụng, không thể hủy.',
   SERVICE_CANCELLATION_NOT_ALLOWED: 'Đơn đặt phòng hiện không cho phép hủy dịch vụ.',
   EMAIL_ALREADY_EXISTS: 'Email này đã được sử dụng bởi một tài khoản khác.',
+  INVALID_INTERNAL_ROLE: 'Chỉ cho phép tạo tài khoản nội bộ (Quản lý, Quản trị viên, Giám đốc).',
+  PASSWORD_POLICY_VIOLATION: 'Mật khẩu phải chứa ít nhất 8 ký tự.',
   INTERNAL_ERROR: 'Có lỗi hệ thống. Vui lòng thử lại sau ít phút.',
 };
 
