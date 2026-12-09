@@ -59,3 +59,12 @@ export async function updateAdminUserApi(userId, patchPayload) {
   const res = await apiClient.patch(`/admin/users/${userId}`, payload);
   return res.data?.data || null;
 }
+
+/**
+ * API-ADM-04 (PATCH): Khóa hoặc mở khóa tài khoản (ACTIVE / LOCKED).
+ * Khi chuyển sang LOCKED, backend thu hồi ngay toàn bộ refresh_tokens của tài khoản.
+ */
+export async function updateAdminUserStatusApi(userId, status) {
+  const res = await apiClient.patch(`/admin/users/${userId}/status`, { status });
+  return res.data?.data || null;
+}

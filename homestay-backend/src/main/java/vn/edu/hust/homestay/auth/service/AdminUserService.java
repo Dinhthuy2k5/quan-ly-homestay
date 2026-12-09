@@ -11,15 +11,20 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
 import vn.edu.hust.homestay.auth.entity.Role;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.entity.UserStatus;
+import vn.edu.hust.homestay.auth.repository.RefreshTokenRepository;
 import vn.edu.hust.homestay.auth.repository.UserRepository;
+import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import vn.edu.hust.homestay.common.response.PagedResult;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -42,6 +47,7 @@ import static vn.edu.hust.homestay.common.constant.ValidationConstants.USER_PHON
  * - API-ADM-01: GET /api/v1/admin/users (Danh sách toàn bộ tài khoản cả 4 vai trò).
  * - API-ADM-02: POST /api/v1/admin/users (Tạo tài khoản nội bộ: MANAGER, ADMIN, DIRECTOR).
  * - API-ADM-03: PATCH /api/v1/admin/users/{userId} (Cập nhật thông tin cơ bản: họ tên, số điện thoại).
+ * - API-ADM-04: PATCH /api/v1/admin/users/{userId}/status (Khóa / mở khóa tài khoản và thu hồi refresh token).
  */
 @Service
 public class AdminUserService {
@@ -51,17 +57,20 @@ public class AdminUserService {
 
     private final UserRepository userRepository;
     private final HomestayRepository homestayRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final EntityManager entityManager;
 
     public AdminUserService(
             UserRepository userRepository,
             HomestayRepository homestayRepository,
+            RefreshTokenRepository refreshTokenRepository,
             PasswordEncoder passwordEncoder,
             EntityManager entityManager
     ) {
         this.userRepository = userRepository;
         this.homestayRepository = homestayRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.entityManager = entityManager;
     }
@@ -216,6 +225,107 @@ public class AdminUserService {
                 : null;
 
         return AdminUserSummaryResponse.from(saved, assignedHomestay);
+    }
+
+    /**
+     * API-ADM-04: Khóa hoặc mở khóa bất kỳ tài khoản nào (cả nội bộ lẫn CUSTOMER).
+     * - Chặn khóa tài khoản ADMIN đang hoạt động cuối cùng (CANNOT_LOCK_LAST_ADMIN) với khóa ghi nhóm chống Write Skew.
+     * - Chặn Admin tự khóa chính tài khoản đang đăng nhập (CANNOT_LOCK_SELF).
+     * - Khi chuyển sang LOCKED: thu hồi ngay toàn bộ refresh_tokens còn hiệu lực của tài khoản đó.
+     * - Không tự ý gỡ homestay_id của Manager (Giám đốc sẽ điều chuyển/gỡ tại màn hình quản lý cơ sở).
+     */
+    @Transactional
+    public AdminUserSummaryResponse updateUserStatus(
+            UserPrincipal principal,
+            Long userId,
+            UpdateAdminUserStatusRequest request
+    ) {
+        if (principal == null || principal.getId() == null) {
+            throw BusinessException.unauthorized("UNAUTHORIZED", "Vui lòng đăng nhập bằng tài khoản Quản trị viên");
+        }
+        if (userId == null || userId <= 0) {
+            throw BusinessException.badRequest("VALIDATION_ERROR", "Mã tài khoản không hợp lệ");
+        }
+        if (request == null || request.getStatus() == null || request.getStatus().isBlank()) {
+            throw BusinessException.badRequest(
+                    "VALIDATION_ERROR",
+                    "Trạng thái tài khoản chỉ hỗ trợ ACTIVE hoặc LOCKED"
+            );
+        }
+
+        UserStatus nextStatus = parseRequiredStatus(request.getStatus());
+
+        User user;
+        if (nextStatus == UserStatus.LOCKED) {
+            User probe = userRepository.findById(userId)
+                    .orElseThrow(() -> BusinessException.notFound(
+                            "USER_NOT_FOUND",
+                            "Không tìm thấy tài khoản người dùng"
+                    ));
+            if (probe.getRole() == Role.ADMIN) {
+                // Khóa toàn bộ các dòng ADMIN đang ACTIVE theo thứ tự ID tăng dần TRƯỚC khi khóa riêng lẻ
+                // để vừa chống Write Skew vừa đảm bảo thứ tự khóa thống nhất tránh Deadlock.
+                List<User> activeAdmins = userRepository.findByRoleAndStatusForUpdate(Role.ADMIN, UserStatus.ACTIVE);
+                user = activeAdmins.stream()
+                        .filter(a -> Objects.equals(a.getId(), userId))
+                        .findFirst()
+                        .orElseGet(() -> userRepository.findByIdForUpdate(userId)
+                                .orElseThrow(() -> BusinessException.notFound(
+                                        "USER_NOT_FOUND",
+                                        "Không tìm thấy tài khoản người dùng"
+                                )));
+                if (user.getStatus() == UserStatus.ACTIVE && activeAdmins.size() <= 1) {
+                    throw BusinessException.conflict(
+                            "CANNOT_LOCK_LAST_ADMIN",
+                            "Không thể khóa tài khoản Quản trị viên hoạt động cuối cùng của hệ thống"
+                    );
+                }
+            } else {
+                user = userRepository.findByIdForUpdate(userId)
+                        .orElseThrow(() -> BusinessException.notFound(
+                                "USER_NOT_FOUND",
+                                "Không tìm thấy tài khoản người dùng"
+                        ));
+            }
+            if (Objects.equals(principal.getId(), user.getId())) {
+                throw BusinessException.conflict(
+                        "CANNOT_LOCK_SELF",
+                        "Bạn không thể tự khóa tài khoản Quản trị viên đang đăng nhập"
+                );
+            }
+        } else {
+            user = userRepository.findByIdForUpdate(userId)
+                    .orElseThrow(() -> BusinessException.notFound(
+                            "USER_NOT_FOUND",
+                            "Không tìm thấy tài khoản người dùng"
+                    ));
+        }
+
+        user.setStatus(nextStatus);
+        User saved = userRepository.saveAndFlush(user);
+
+        if (nextStatus == UserStatus.LOCKED) {
+            refreshTokenRepository.revokeAllByUserId(saved.getId(), LocalDateTime.now(ZoneOffset.UTC));
+        }
+
+        entityManager.refresh(saved);
+
+        Homestay assignedHomestay = (saved.getRole() == Role.MANAGER && saved.getHomestayId() != null)
+                ? homestayRepository.findById(saved.getHomestayId()).orElse(null)
+                : null;
+
+        return AdminUserSummaryResponse.from(saved, assignedHomestay);
+    }
+
+    private UserStatus parseRequiredStatus(String raw) {
+        UserStatus parsed = parseOptionalStatus(raw);
+        if (parsed == null) {
+            throw BusinessException.badRequest(
+                    "VALIDATION_ERROR",
+                    "Trạng thái tài khoản chỉ hỗ trợ ACTIVE hoặc LOCKED"
+            );
+        }
+        return parsed;
     }
 
     private Role parseInternalRole(String raw) {

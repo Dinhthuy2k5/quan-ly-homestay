@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
+import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.auth.service.AdminUserService;
 import vn.edu.hust.homestay.common.response.ApiResponse;
 import vn.edu.hust.homestay.common.response.PageMeta;
@@ -29,6 +32,7 @@ import java.util.List;
  * - API-ADM-01: GET /api/v1/admin/users
  * - API-ADM-02: POST /api/v1/admin/users
  * - API-ADM-03: PATCH /api/v1/admin/users/{userId}
+ * - API-ADM-04: PATCH /api/v1/admin/users/{userId}/status
  */
 @RestController
 @RequestMapping("/api/v1/admin/users")
@@ -85,6 +89,18 @@ public class AdminUserController {
             @Valid @RequestBody UpdateAdminUserRequest request
     ) {
         AdminUserSummaryResponse updated = adminUserService.updateUserBasicInfo(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok(updated));
+    }
+
+    /** API-ADM-04: Khóa hoặc mở khóa tài khoản (áp dụng cho cả nội bộ và CUSTOMER, tự thu hồi refresh token khi khóa). */
+    @PatchMapping("/{userId}/status")
+    @Operation(summary = "API-ADM-04: Khóa hoặc mở khóa tài khoản")
+    public ResponseEntity<ApiResponse<AdminUserSummaryResponse>> updateUserStatus(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long userId,
+            @Valid @RequestBody UpdateAdminUserStatusRequest request
+    ) {
+        AdminUserSummaryResponse updated = adminUserService.updateUserStatus(principal, userId, request);
         return ResponseEntity.ok(ApiResponse.ok(updated));
     }
 }

@@ -14,12 +14,15 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Unlock,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { getAdminUsersApi } from '../api';
 import AdminCreateUserModal from '../components/AdminCreateUserModal';
 import AdminEditUserModal from '../components/AdminEditUserModal';
+import AdminUserStatusModal from '../components/AdminUserStatusModal';
+import { useAuth } from '../../auth/context/useAuth';
 import { getErrorMessage } from '../../../lib/errors';
 
 const CARD_CLASS =
@@ -142,6 +145,7 @@ function ManagerHomestayCell({ user }) {
  * Kết nối API-ADM-01: GET /api/v1/admin/users.
  */
 export function AdminUsersPage() {
+  const { user: currentUser } = useAuth();
   const [users, setUsers] = useState([]);
   const [meta, setMeta] = useState({
     page: 0,
@@ -175,6 +179,7 @@ export function AdminUsersPage() {
   const [successMessage, setSuccessMessage] = useState('');
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  const [statusTargetUser, setStatusTargetUser] = useState(null);
 
   // Tự ẩn thông báo thành công sau 4.5 giây
   useEffect(() => {
@@ -295,6 +300,15 @@ export function AdminUsersPage() {
     setEditingUser(null);
     setSuccessMessage(
       `Đã cập nhật thông tin tài khoản "${updated?.fullName || updated?.email || ''}" thành công.`
+    );
+    setReloadKey((v) => v + 1);
+  };
+
+  const handleUserStatusUpdated = (updated, nextStatus) => {
+    setStatusTargetUser(null);
+    const actionLabel = nextStatus === 'LOCKED' ? 'khóa' : 'mở khóa';
+    setSuccessMessage(
+      `Đã ${actionLabel} tài khoản "${updated?.fullName || updated?.email || ''}" thành công.`
     );
     setReloadKey((v) => v + 1);
   };
@@ -570,7 +584,10 @@ export function AdminUsersPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border)] text-sm">
-                  {users.map((u) => (
+                  {users.map((u) => {
+                    const isSelf = currentUser?.id === u.id;
+                    const isActive = u.status === 'ACTIVE';
+                    return (
                     <tr
                       key={u.id}
                       className="transition-colors hover:bg-[var(--color-surface-soft)]/50"
@@ -588,6 +605,11 @@ export function AdminUsersPage() {
                               <span className="truncate font-semibold text-[var(--color-ink)]">
                                 {u.fullName}
                               </span>
+                              {isSelf && (
+                                <span className="rounded bg-[var(--color-primary-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-primary)]">
+                                  Bạn
+                                </span>
+                              )}
                               <span className="rounded bg-[var(--color-surface-soft)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--color-muted)]">
                                 #{u.id}
                               </span>
@@ -637,17 +659,51 @@ export function AdminUsersPage() {
                             <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Sửa</span>
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setStatusTargetUser(u)}
+                            disabled={isSelf && isActive}
+                            title={
+                              isSelf && isActive
+                                ? 'Không thể tự khóa tài khoản đang đăng nhập'
+                                : isActive
+                                  ? 'Khóa tài khoản'
+                                  : 'Mở khóa tài khoản'
+                            }
+                            className={`inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+                              isActive
+                                ? 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {isActive ? (
+                              <>
+                                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Khóa</span>
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Mở khóa</span>
+                              </>
+                            )}
+                          </button>
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Danh sách thẻ gọn trên mobile */}
             <ul className="divide-y divide-[var(--color-border)] md:hidden">
-              {users.map((u) => (
+              {users.map((u) => {
+                const isSelf = currentUser?.id === u.id;
+                const isActive = u.status === 'ACTIVE';
+                return (
                 <li key={u.id} className="space-y-2.5 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -662,6 +718,11 @@ export function AdminUsersPage() {
                           <span className="truncate text-sm font-bold text-[var(--color-ink)]">
                             {u.fullName}
                           </span>
+                          {isSelf && (
+                            <span className="rounded bg-[var(--color-primary-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-primary)]">
+                              Bạn
+                            </span>
+                          )}
                           <span className="font-mono text-[10px] font-bold text-[var(--color-muted)]">
                             #{u.id}
                           </span>
@@ -693,17 +754,43 @@ export function AdminUsersPage() {
                     <span className="text-[11px] text-[var(--color-muted)] tabular-nums">
                       Tạo lúc: {formatDateTime(u.createdAt)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingUser(u)}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Sửa</span>
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingUser(u)}
+                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-white px-2.5 text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Sửa</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setStatusTargetUser(u)}
+                        disabled={isSelf && isActive}
+                        className={`inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+                          isActive
+                            ? 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {isActive ? (
+                          <>
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Khóa</span>
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Mở khóa</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </>
         )}
@@ -752,6 +839,15 @@ export function AdminUsersPage() {
           user={editingUser}
           onClose={() => setEditingUser(null)}
           onUpdated={handleUserUpdated}
+        />
+      )}
+
+      {statusTargetUser && (
+        <AdminUserStatusModal
+          key={`${statusTargetUser.id}-${statusTargetUser.status}`}
+          user={statusTargetUser}
+          onClose={() => setStatusTargetUser(null)}
+          onUpdated={handleUserStatusUpdated}
         />
       )}
     </div>

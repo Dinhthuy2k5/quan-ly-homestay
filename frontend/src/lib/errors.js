@@ -88,6 +88,8 @@ export const ERROR_MESSAGES = {
   EMAIL_ALREADY_EXISTS: 'Email này đã được sử dụng bởi một tài khoản khác.',
   INVALID_INTERNAL_ROLE: 'Chỉ cho phép tạo tài khoản nội bộ (Quản lý, Quản trị viên, Giám đốc).',
   PASSWORD_POLICY_VIOLATION: 'Mật khẩu phải chứa ít nhất 8 ký tự.',
+  CANNOT_LOCK_SELF: 'Bạn không thể tự khóa tài khoản Quản trị viên đang đăng nhập.',
+  CANNOT_LOCK_LAST_ADMIN: 'Không thể khóa tài khoản Quản trị viên hoạt động cuối cùng của hệ thống.',
   INTERNAL_ERROR: 'Có lỗi hệ thống. Vui lòng thử lại sau ít phút.',
 };
 

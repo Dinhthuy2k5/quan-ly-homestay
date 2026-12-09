@@ -29,10 +29,18 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByPhone(String phone);
 
-    /** Khóa dòng tài khoản để tuần tự hóa thao tác gán/gỡ Manager (API-DIR-HS-03). */
+    /** Khóa dòng tài khoản để tuần tự hóa thao tác gán/gỡ Manager (API-DIR-HS-03) hoặc cập nhật/khóa TK Admin. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") Long id);
+
+    /** Khóa toàn bộ tài khoản theo vai trò và trạng thái theo thứ tự ID tăng dần để chống Write Skew / Deadlock khi khóa Admin cuối cùng. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.role = :role AND u.status = :status ORDER BY u.id ASC")
+    List<User> findByRoleAndStatusForUpdate(
+            @Param("role") Role role,
+            @Param("status") UserStatus status
+    );
 
     /** Lấy danh sách Manager đang phụ trách theo tập homestayId (tránh truy vấn N+1). */
     List<User> findByRoleAndHomestayIdIn(Role role, Collection<Long> homestayIds);

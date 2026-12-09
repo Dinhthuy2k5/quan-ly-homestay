@@ -15,16 +15,21 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.LoginRequest;
+import vn.edu.hust.homestay.auth.dto.RefreshTokenRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
 import vn.edu.hust.homestay.auth.entity.Role;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.entity.UserStatus;
+import vn.edu.hust.homestay.auth.repository.RefreshTokenRepository;
 import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.auth.security.JwtService;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.entity.Homestay.HomestayStatus;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
@@ -34,6 +39,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -51,6 +57,8 @@ class AdminUserTests {
     @Autowired private WebApplicationContext context;
     @Autowired private UserRepository userRepository;
     @Autowired private HomestayRepository homestayRepository;
+    @Autowired private RefreshTokenRepository refreshTokenRepository;
+    @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private JwtService jwtService;
     @Autowired private EntityManager entityManager;
 
@@ -516,7 +524,149 @@ class AdminUserTests {
     }
 
     @Test
-    @DisplayName("API-ADM-01..03 (RBAC): chỉ ADMIN đang ACTIVE được phép truy cập; chưa đăng nhập/LOCKED trả 401; vai trò khác trả 403")
+    @DisplayName("API-ADM-04 (PATCH /status): khóa CUSTOMER thu hồi ngay refresh token, chặn access token & login; mở khóa đăng nhập lại được")
+    void updateUserStatusLocksCustomerRevokesTokensAndUnlocks() throws Exception {
+        String tag = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
+        String rawPassword = "CustomerPass123!";
+        User targetCustomer = User.builder()
+                .email("lock.cus." + tag + "@homestay.test")
+                .passwordHash(passwordEncoder.encode(rawPassword))
+                .fullName("Khách Cần Khóa")
+                .phone("0933333333")
+                .role(Role.CUSTOMER)
+                .status(UserStatus.ACTIVE)
+                .build();
+        targetCustomer = userRepository.saveAndFlush(targetCustomer);
+        entityManager.refresh(targetCustomer);
+
+        // 1. Khách đăng nhập bình thường -> lấy accessToken & refreshToken
+        String loginJson = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(targetCustomer.getEmail(), rawPassword))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String customerAccessToken = objectMapper.readTree(loginJson).path("data").path("accessToken").asText();
+        String customerRefreshToken = objectMapper.readTree(loginJson).path("data").path("refreshToken").asText();
+
+        mockMvc.perform(get("/api/v1/me")
+                        .header("Authorization", "Bearer " + customerAccessToken))
+                .andExpect(status().isOk());
+
+        // 2. Admin khóa tài khoản CUSTOMER -> status = LOCKED
+        mockMvc.perform(patch("/api/v1/admin/users/" + targetCustomer.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("locked").build())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.id", is(targetCustomer.getId().intValue())))
+                .andExpect(jsonPath("$.data.status", is("LOCKED")));
+
+        // 3. Kiểm chứng thu hồi phiên lập tức: accessToken cũ -> 401, refreshToken cũ -> 400/401, login -> 403 ACCOUNT_LOCKED
+        mockMvc.perform(get("/api/v1/me")
+                        .header("Authorization", "Bearer " + customerAccessToken))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(customerRefreshToken))))
+                .andExpect(status().is4xxClientError());
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(targetCustomer.getEmail(), rawPassword))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code", is("ACCOUNT_LOCKED")));
+
+        // 4. Admin mở khóa lại -> status = ACTIVE và khách đăng nhập lại bình thường
+        mockMvc.perform(patch("/api/v1/admin/users/" + targetCustomer.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("ACTIVE").build())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(targetCustomer.getEmail(), rawPassword))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken", notNullValue()));
+    }
+
+    @Test
+    @DisplayName("API-ADM-04 (PATCH /status): khóa MANAGER đang phụ trách cơ sở vẫn giữ homestayId; chặn CANNOT_LOCK_SELF, CANNOT_LOCK_LAST_ADMIN và dữ liệu sai")
+    void updateUserStatusEnforcesSafetyGuardsAndPreservesManagerHomestay() throws Exception {
+        String tag = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        Homestay hs = createHomestay("HS Lock " + tag, "Lào Cai", "Sa Pa", "02143882222", HomestayStatus.ACTIVE);
+        User assignedMgr = createUser("Quản Lý Sắp Khóa " + tag, Role.MANAGER, UserStatus.ACTIVE, hs.getId(), "0944444444");
+
+        // 1. Khóa MANAGER đang phụ trách cơ sở -> thành công, giữ nguyên homestayId/homestayName để Giám đốc xử lý thay thế
+        mockMvc.perform(patch("/api/v1/admin/users/" + assignedMgr.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("LOCKED").build())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("LOCKED")))
+                .andExpect(jsonPath("$.data.homestayId", is(hs.getId().intValue())))
+                .andExpect(jsonPath("$.data.homestayName", is(hs.getName())));
+
+        // 2. Khi có >= 2 ADMIN đang ACTIVE, Admin tự khóa chính mình -> 409 CANNOT_LOCK_SELF
+        User secondAdmin = createUser("Second Admin " + tag, Role.ADMIN, UserStatus.ACTIVE, null, null);
+        mockMvc.perform(patch("/api/v1/admin/users/" + admin.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("LOCKED").build())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("CANNOT_LOCK_SELF")));
+
+        // 3. Khóa toàn bộ các ADMIN ACTIVE khác để chỉ còn đúng 1 ADMIN ACTIVE là `admin` -> thử khóa -> 409 CANNOT_LOCK_LAST_ADMIN
+        List<User> otherActiveAdmins = userRepository.findByRoleAndStatusForUpdate(Role.ADMIN, UserStatus.ACTIVE).stream()
+                .filter(u -> !u.getId().equals(admin.getId()))
+                .toList();
+        for (User other : otherActiveAdmins) {
+            mockMvc.perform(patch("/api/v1/admin/users/" + other.getId() + "/status")
+                            .header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("LOCKED").build())))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status", is("LOCKED")));
+        }
+        assertEquals(UserStatus.LOCKED, userRepository.findById(secondAdmin.getId()).orElseThrow().getStatus());
+
+        mockMvc.perform(patch("/api/v1/admin/users/" + admin.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("LOCKED").build())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("CANNOT_LOCK_LAST_ADMIN")));
+
+        // 4. Status sai / userId <= 0 / không tồn tại -> 400 / 404
+        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("DELETED").build())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        mockMvc.perform(patch("/api/v1/admin/users/0/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("LOCKED").build())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        mockMvc.perform(patch("/api/v1/admin/users/999999999/status")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(UpdateAdminUserStatusRequest.builder().status("LOCKED").build())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("USER_NOT_FOUND")));
+    }
+
+    @Test
+    @DisplayName("API-ADM-01..04 (RBAC): chỉ ADMIN đang ACTIVE được phép truy cập; chưa đăng nhập/LOCKED trả 401; vai trò khác trả 403")
     void listUsersEnforcesAdminRoleOnly() throws Exception {
         CreateAdminUserRequest sampleReq = CreateAdminUserRequest.builder()
                 .email("rbac." + UUID.randomUUID().toString().substring(0, 6) + "@homestay.vn")
@@ -527,6 +677,8 @@ class AdminUserTests {
         String payload = objectMapper.writeValueAsString(sampleReq);
         String patchPayload = objectMapper.writeValueAsString(
                 UpdateAdminUserRequest.builder().fullName("RBAC Patch").build());
+        String statusPayload = objectMapper.writeValueAsString(
+                UpdateAdminUserStatusRequest.builder().status("LOCKED").build());
 
         // Chưa đăng nhập -> 401
         mockMvc.perform(get("/api/v1/admin/users"))
@@ -538,6 +690,10 @@ class AdminUserTests {
         mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(patchPayload))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(statusPayload))
                 .andExpect(status().isUnauthorized());
 
         // Tài khoản ADMIN đang bị khóa -> 401
@@ -554,6 +710,11 @@ class AdminUserTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(patchPayload))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
+                        .header("Authorization", "Bearer " + lockedAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(statusPayload))
+                .andExpect(status().isUnauthorized());
 
         // DIRECTOR, MANAGER, CUSTOMER -> 403
         for (String forbiddenToken : new String[]{directorToken, managerToken, customerToken}) {
@@ -569,6 +730,11 @@ class AdminUserTests {
                             .header("Authorization", "Bearer " + forbiddenToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(patchPayload))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
+                            .header("Authorization", "Bearer " + forbiddenToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(statusPayload))
                     .andExpect(status().isForbidden());
         }
 
