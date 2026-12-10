@@ -1,98 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  ChevronLeft, ChevronRight, Clock, Home,
-  Phone, Sparkles, Users, X,
+  Clock, Home,
+  Phone, Sparkles, Users,
 } from 'lucide-react';
 import { fetchRoomDetail } from '../api';
-import { fileUrl } from '../../../lib/api/client';
 import { formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
 import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 import Button from '../../../components/ui/Button';
 import ErrorBanner from '../../../components/ui/ErrorBanner';
+import PhotoGallery from '../../../components/ui/PhotoGallery';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import HomestayLocationMap from '../../homestays/components/HomestayLocationMap';
 import { AmenitySection } from '../../../components/ui/AmenitySection';
 import RoomAvailabilityCalendar from '../components/RoomAvailabilityCalendar';
-
-function PhotoGallery({ roomName, media }) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const count = media.length;
-
-  const move = useCallback((direction) => setActiveIndex((index) => (index + direction + count) % count), [count]);
-
-  useEffect(() => {
-    if (!lightboxOpen) return undefined;
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') setLightboxOpen(false);
-      if (event.key === 'ArrowRight') move(1);
-      if (event.key === 'ArrowLeft') move(-1);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lightboxOpen, move]);
-
-  if (!count) {
-    return (
-      <div id="photos" className="flex aspect-[16/8] flex-col items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-surface-soft)] text-[var(--color-muted)]">
-        <Home aria-hidden="true" className="mb-3 h-12 w-12" />
-        <p>Phòng chưa có ảnh giới thiệu.</p>
-      </div>
-    );
-  }
-
-  return (
-    <section id="photos" aria-label="Thư viện ảnh phòng">
-      <div className="relative md:hidden">
-        <button type="button" onClick={() => setLightboxOpen(true)} aria-label="Mở ảnh toàn màn hình" className="block w-full overflow-hidden rounded-[var(--radius-lg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ink)]">
-          <img src={fileUrl(media[activeIndex].url)} alt={media[activeIndex].caption || roomName} fetchPriority="high" className="aspect-[4/3] w-full object-cover" />
-        </button>
-        {count > 1 && (
-          <>
-            <button type="button" onClick={() => move(-1)} aria-label="Ảnh trước" className="absolute left-3 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/90 shadow-[var(--shadow-1)]"><ChevronLeft aria-hidden="true" /></button>
-            <button type="button" onClick={() => move(1)} aria-label="Ảnh tiếp theo" className="absolute right-3 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/90 shadow-[var(--shadow-1)]"><ChevronRight aria-hidden="true" /></button>
-            <span className="absolute bottom-3 right-3 rounded-full bg-black/70 px-3 py-1 text-xs font-medium text-white">{activeIndex + 1}/{count}</span>
-          </>
-        )}
-      </div>
-
-      <div className="relative hidden h-[420px] grid-cols-4 gap-2 overflow-hidden rounded-[var(--radius-lg)] md:grid">
-        <button type="button" onClick={() => { setActiveIndex(0); setLightboxOpen(true); }} aria-label="Mở ảnh chính toàn màn hình" className={`${count > 1 ? 'col-span-2' : 'col-span-4'} overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--color-ink)]`}>
-          <img src={fileUrl(media[0].url)} alt={media[0].caption || roomName} fetchPriority="high" className="h-full w-full object-cover" />
-        </button>
-        {count > 1 && (
-          <div className="col-span-2 grid grid-cols-2 grid-rows-2 gap-2">
-            {media.slice(1, 5).map((photo, index) => (
-              <button key={photo.id || photo.url || index} type="button" onClick={() => { setActiveIndex(index + 1); setLightboxOpen(true); }} aria-label={`Mở ảnh ${index + 2}`} className="min-h-0 overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--color-ink)]">
-                <img src={fileUrl(photo.url)} alt={photo.caption || `${roomName}, ảnh ${index + 2}`} loading="lazy" className="h-full w-full object-cover" />
-              </button>
-            ))}
-            {count < 5 && Array.from({ length: 5 - count }).map((_, index) => <div key={`empty-${index}`} className="bg-[var(--color-surface-soft)]" />)}
-          </div>
-        )}
-        {count > 1 && (
-          <button type="button" onClick={() => { setActiveIndex(0); setLightboxOpen(true); }} className="absolute bottom-4 right-4 min-h-10 rounded-[var(--radius-sm)] border border-[var(--color-ink)] bg-white px-4 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)]">
-            Hiện tất cả {count} ảnh
-          </button>
-        )}
-      </div>
-
-      {lightboxOpen && (
-        <div role="dialog" aria-modal="true" aria-label="Xem ảnh phòng" className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/95 p-4 text-white">
-          <button type="button" onClick={() => setLightboxOpen(false)} aria-label="Đóng thư viện ảnh" className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-full text-white hover:bg-white/15"><X aria-hidden="true" /></button>
-          {count > 1 && <button type="button" onClick={() => move(-1)} aria-label="Ảnh trước" className="absolute left-3 grid h-11 w-11 place-items-center rounded-full hover:bg-white/15 sm:left-8"><ChevronLeft aria-hidden="true" className="h-7 w-7" /></button>}
-          <figure className="flex max-h-full max-w-full flex-col items-center gap-3">
-            <img src={fileUrl(media[activeIndex].url)} alt={media[activeIndex].caption || roomName} className="max-h-[82vh] max-w-full object-contain" />
-            <figcaption className="text-sm text-white/80">{media[activeIndex].caption || roomName} · {activeIndex + 1}/{count}</figcaption>
-          </figure>
-          {count > 1 && <button type="button" onClick={() => move(1)} aria-label="Ảnh tiếp theo" className="absolute right-3 grid h-11 w-11 place-items-center rounded-full hover:bg-white/15 sm:right-8"><ChevronRight aria-hidden="true" className="h-7 w-7" /></button>}
-        </div>
-      )}
-    </section>
-  );
-}
 
 function RoomSkeleton() {
   return (
@@ -161,7 +83,13 @@ export function RoomDetailPage() {
         <span aria-hidden="true">›</span><span className="truncate font-medium text-[var(--color-ink)]">{room.name}</span>
       </nav>
 
-      <PhotoGallery roomName={room.name} media={media} />
+      <PhotoGallery
+        title={room.name}
+        media={media}
+        emptyLabel="Phòng chưa có ảnh giới thiệu."
+        sectionLabel="Thư viện ảnh phòng"
+        dialogLabel="Xem ảnh phòng"
+      />
 
       <nav aria-label="Mục trên trang phòng" className="sticky top-16 z-[var(--z-sticky)] -mx-4 flex gap-6 overflow-x-auto border-b border-[var(--color-border)] bg-white/95 px-4 py-3 text-sm font-medium text-[var(--color-body)] backdrop-blur sm:top-20 sm:mx-0 sm:px-0">
         <a href="#overview" className="shrink-0 hover:text-[var(--color-ink)]">Tổng quan</a>

@@ -5,7 +5,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Home,
   MapPin,
   Phone,
   Plus,
@@ -21,6 +20,7 @@ import { getErrorMessage } from '../../../lib/errors';
 import Button from '../../../components/ui/Button';
 import EmptyState from '../../../components/ui/EmptyState';
 import ErrorBanner from '../../../components/ui/ErrorBanner';
+import PhotoGallery from '../../../components/ui/PhotoGallery';
 import HomestayLocationMap from '../components/HomestayLocationMap';
 import HomestayPolicySection from '../components/HomestayPolicySection';
 import { getAmenityMeta } from '../../../lib/amenities';
@@ -264,7 +264,6 @@ export function HomestayDetailPage() {
   }
 
   const media = homestay.media || [];
-  const photos = media.slice(0, 5);
   const selectedRoomType = roomTypes.find((type) => String(type.id) === roomTypeFilter);
   const visibleRooms = (availableRooms ?? rooms)
     .filter((room) => !roomTypeFilter || String(room.roomTypeId) === roomTypeFilter || room.roomTypeName === roomTypeFilter || (selectedRoomType && room.roomTypeName === selectedRoomType.name))
@@ -297,23 +296,13 @@ export function HomestayDetailPage() {
         </p>
       </header>
 
-      {photos.length > 0 ? (
-        <div className="grid grid-cols-1 gap-2 overflow-hidden rounded-[var(--radius-lg)] md:h-[420px] md:grid-cols-4">
-          <img src={fileUrl(photos[0].url)} alt={photos[0].caption || homestay.name} fetchPriority="high" className="aspect-[4/3] h-full w-full object-cover md:col-span-2 md:aspect-auto" />
-          {photos.slice(1, 5).length > 0 && (
-            <div className="hidden grid-cols-2 grid-rows-2 gap-2 md:col-span-2 md:grid">
-              {photos.slice(1, 5).map((photo, index) => (
-                <img key={photo.id || photo.url || index} src={fileUrl(photo.url)} alt={photo.caption || `${homestay.name}, ảnh ${index + 2}`} loading="lazy" className="h-full min-h-0 w-full object-cover" />
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="flex aspect-[16/7] flex-col items-center justify-center rounded-[var(--radius-lg)] bg-[var(--color-surface-soft)] text-[var(--color-muted)]">
-          <Home aria-hidden="true" className="mb-3 h-12 w-12" />
-          <p>Homestay chưa có ảnh giới thiệu.</p>
-        </div>
-      )}
+      <PhotoGallery
+        title={homestay.name}
+        media={media}
+        emptyLabel="Homestay chưa có ảnh giới thiệu."
+        sectionLabel="Thư viện ảnh homestay"
+        dialogLabel="Xem ảnh homestay"
+      />
 
       <div className="space-y-10">
         <section aria-labelledby="homestay-description" className="border-b border-[var(--color-border)] pb-8">
