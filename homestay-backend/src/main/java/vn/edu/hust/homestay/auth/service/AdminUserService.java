@@ -8,13 +8,16 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.edu.hust.homestay.auth.dto.AdminResetPasswordResponse;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.ResetAdminUserPasswordRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
 import vn.edu.hust.homestay.auth.entity.Role;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.entity.UserStatus;
+import vn.edu.hust.homestay.auth.repository.PasswordResetTokenRepository;
 import vn.edu.hust.homestay.auth.repository.RefreshTokenRepository;
 import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.auth.security.UserPrincipal;
@@ -48,6 +51,7 @@ import static vn.edu.hust.homestay.common.constant.ValidationConstants.USER_PHON
  * - API-ADM-02: POST /api/v1/admin/users (Tạo tài khoản nội bộ: MANAGER, ADMIN, DIRECTOR).
  * - API-ADM-03: PATCH /api/v1/admin/users/{userId} (Cập nhật thông tin cơ bản: họ tên, số điện thoại).
  * - API-ADM-04: PATCH /api/v1/admin/users/{userId}/status (Khóa / mở khóa tài khoản và thu hồi refresh token).
+ * - API-ADM-05: POST /api/v1/admin/users/{userId}/reset-password (Đặt lại mật khẩu hộ người dùng và thu hồi phiên cũ).
  */
 @Service
 public class AdminUserService {
@@ -58,6 +62,7 @@ public class AdminUserService {
     private final UserRepository userRepository;
     private final HomestayRepository homestayRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final EntityManager entityManager;
 
@@ -65,12 +70,14 @@ public class AdminUserService {
             UserRepository userRepository,
             HomestayRepository homestayRepository,
             RefreshTokenRepository refreshTokenRepository,
+            PasswordResetTokenRepository passwordResetTokenRepository,
             PasswordEncoder passwordEncoder,
             EntityManager entityManager
     ) {
         this.userRepository = userRepository;
         this.homestayRepository = homestayRepository;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.passwordResetTokenRepository = passwordResetTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.entityManager = entityManager;
     }
@@ -303,18 +310,66 @@ public class AdminUserService {
 
         user.setStatus(nextStatus);
         User saved = userRepository.saveAndFlush(user);
+        entityManager.refresh(saved);
 
         if (nextStatus == UserStatus.LOCKED) {
             refreshTokenRepository.revokeAllByUserId(saved.getId(), LocalDateTime.now(ZoneOffset.UTC));
         }
-
-        entityManager.refresh(saved);
 
         Homestay assignedHomestay = (saved.getRole() == Role.MANAGER && saved.getHomestayId() != null)
                 ? homestayRepository.findById(saved.getHomestayId()).orElse(null)
                 : null;
 
         return AdminUserSummaryResponse.from(saved, assignedHomestay);
+    }
+
+    /**
+     * API-ADM-05: Quản trị viên đặt lại mật khẩu tạm thời cho tài khoản người dùng khác.
+     * - Chặn tự đặt lại mật khẩu chính mình (CANNOT_RESET_OWN_PASSWORD) — tự đổi qua trang Tài khoản cá nhân.
+     * - Băm BCrypt mật khẩu mới, thu hồi toàn bộ refresh_tokens cũ và vô hiệu hóa mọi password_reset_tokens chưa dùng.
+     */
+    @Transactional
+    public AdminResetPasswordResponse resetUserPassword(
+            UserPrincipal principal,
+            Long userId,
+            ResetAdminUserPasswordRequest request
+    ) {
+        if (principal == null || principal.getId() == null) {
+            throw BusinessException.unauthorized("UNAUTHORIZED", "Vui lòng đăng nhập bằng tài khoản Quản trị viên");
+        }
+        if (userId == null || userId <= 0) {
+            throw BusinessException.badRequest("VALIDATION_ERROR", "Mã tài khoản không hợp lệ");
+        }
+        if (Objects.equals(principal.getId(), userId)) {
+            throw BusinessException.conflict(
+                    "CANNOT_RESET_OWN_PASSWORD",
+                    "Vui lòng sử dụng chức năng Đổi mật khẩu tại trang Tài khoản cá nhân để đổi mật khẩu của chính mình"
+            );
+        }
+
+        String newPassword = request == null ? null : request.getNewPassword();
+        if (newPassword == null || newPassword.length() < PASSWORD_MIN_LENGTH || newPassword.length() > PASSWORD_MAX_LENGTH) {
+            throw BusinessException.badRequest(
+                    "PASSWORD_POLICY_VIOLATION",
+                    "Mật khẩu mới phải từ " + PASSWORD_MIN_LENGTH + " đến " + PASSWORD_MAX_LENGTH + " ký tự"
+            );
+        }
+
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> BusinessException.notFound(
+                        "USER_NOT_FOUND",
+                        "Không tìm thấy tài khoản người dùng"
+                ));
+
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        User saved = userRepository.saveAndFlush(user);
+        entityManager.refresh(saved);
+
+        refreshTokenRepository.revokeAllByUserId(saved.getId(), nowUtc);
+        passwordResetTokenRepository.invalidateAllUnusedByUserId(saved.getId(), nowUtc);
+
+        return AdminResetPasswordResponse.from(saved);
     }
 
     private UserStatus parseRequiredStatus(String raw) {

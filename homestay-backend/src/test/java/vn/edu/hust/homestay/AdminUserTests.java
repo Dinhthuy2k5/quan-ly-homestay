@@ -16,19 +16,24 @@ import org.springframework.web.context.WebApplicationContext;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.LoginRequest;
 import vn.edu.hust.homestay.auth.dto.RefreshTokenRequest;
+import vn.edu.hust.homestay.auth.dto.ResetAdminUserPasswordRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
+import vn.edu.hust.homestay.auth.entity.PasswordResetToken;
 import vn.edu.hust.homestay.auth.entity.Role;
 import vn.edu.hust.homestay.auth.entity.User;
 import vn.edu.hust.homestay.auth.entity.UserStatus;
+import vn.edu.hust.homestay.auth.repository.PasswordResetTokenRepository;
 import vn.edu.hust.homestay.auth.repository.RefreshTokenRepository;
 import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.auth.security.JwtService;
+import vn.edu.hust.homestay.auth.util.TokenHashUtil;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.entity.Homestay.HomestayStatus;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -40,6 +45,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -58,6 +64,7 @@ class AdminUserTests {
     @Autowired private UserRepository userRepository;
     @Autowired private HomestayRepository homestayRepository;
     @Autowired private RefreshTokenRepository refreshTokenRepository;
+    @Autowired private PasswordResetTokenRepository passwordResetTokenRepository;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private JwtService jwtService;
     @Autowired private EntityManager entityManager;
@@ -666,7 +673,120 @@ class AdminUserTests {
     }
 
     @Test
-    @DisplayName("API-ADM-01..04 (RBAC): chỉ ADMIN đang ACTIVE được phép truy cập; chưa đăng nhập/LOCKED trả 401; vai trò khác trả 403")
+    @DisplayName("API-ADM-05 (POST /reset-password): đặt lại mật khẩu thành công, thu hồi refresh token, vô hiệu hóa reset token cũ và đăng nhập bằng mật khẩu mới")
+    void resetUserPasswordUpdatesHashRevokesRefreshAndInvalidatesResetTokens() throws Exception {
+        String tag = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
+        String oldPassword = "OldPassword123!";
+        String newPassword = "NewTempPass@2026";
+
+        User targetMgr = User.builder()
+                .email("reset.mgr." + tag + "@homestay.test")
+                .passwordHash(passwordEncoder.encode(oldPassword))
+                .fullName("Quản Lý Quên MK")
+                .phone("0955555555")
+                .role(Role.MANAGER)
+                .status(UserStatus.ACTIVE)
+                .build();
+        targetMgr = userRepository.saveAndFlush(targetMgr);
+        entityManager.refresh(targetMgr);
+
+        // 1. Tạo phiên đăng nhập cũ (refresh token) và 1 password reset token chưa dùng
+        String loginJson = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(targetMgr.getEmail(), oldPassword))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String oldRefreshToken = objectMapper.readTree(loginJson).path("data").path("refreshToken").asText();
+
+        PasswordResetToken unusedResetToken = PasswordResetToken.builder()
+                .userId(targetMgr.getId())
+                .tokenHash(TokenHashUtil.hashToken("stale-reset-" + tag))
+                .expiresAt(LocalDateTime.now().plusHours(1))
+                .build();
+        unusedResetToken = passwordResetTokenRepository.saveAndFlush(unusedResetToken);
+
+        // 2. Admin cấp lại mật khẩu mới
+        mockMvc.perform(post("/api/v1/admin/users/" + targetMgr.getId() + "/reset-password")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                ResetAdminUserPasswordRequest.builder().newPassword(newPassword).build())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.userId", is(targetMgr.getId().intValue())))
+                .andExpect(jsonPath("$.data.email", is(targetMgr.getEmail())))
+                .andExpect(jsonPath("$.data.passwordReset", is(true)))
+                .andExpect(jsonPath("$.data.sessionsRevoked", is(true)))
+                .andExpect(jsonPath("$.data.updatedAt", notNullValue()));
+
+        // 3. Mật khẩu cũ không đăng nhập được, refresh token cũ bị thu hồi, reset token cũ đã bị đánh dấu usedAt
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(targetMgr.getEmail(), oldPassword))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error.code", is("INVALID_CREDENTIALS")));
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(oldRefreshToken))))
+                .andExpect(status().is4xxClientError());
+
+        entityManager.clear();
+        PasswordResetToken reloadedResetToken = passwordResetTokenRepository.findById(unusedResetToken.getId()).orElseThrow();
+        assertNotNull(reloadedResetToken.getUsedAt());
+
+        // 4. Mật khẩu mới đăng nhập thành công
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(targetMgr.getEmail(), newPassword))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken", notNullValue()));
+    }
+
+    @Test
+    @DisplayName("API-ADM-05 (POST /reset-password): chặn tự reset mật khẩu chính mình, mật khẩu quá ngắn, userId sai và không tồn tại")
+    void resetUserPasswordRejectsSelfInvalidPasswordAndNotFound() throws Exception {
+        // 1. Admin tự đặt lại mật khẩu chính mình -> 409 CANNOT_RESET_OWN_PASSWORD
+        mockMvc.perform(post("/api/v1/admin/users/" + admin.getId() + "/reset-password")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                ResetAdminUserPasswordRequest.builder().newPassword("NewSelfPass123!").build())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("CANNOT_RESET_OWN_PASSWORD")));
+
+        // 2. Mật khẩu mới dưới 8 ký tự -> 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/v1/admin/users/" + manager.getId() + "/reset-password")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                ResetAdminUserPasswordRequest.builder().newPassword("1234567").build())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // 3. userId <= 0 -> 400 VALIDATION_ERROR
+        mockMvc.perform(post("/api/v1/admin/users/0/reset-password")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                ResetAdminUserPasswordRequest.builder().newPassword("ValidPass123!").build())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
+
+        // 4. userId không tồn tại -> 404 USER_NOT_FOUND
+        mockMvc.perform(post("/api/v1/admin/users/999999999/reset-password")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                ResetAdminUserPasswordRequest.builder().newPassword("ValidPass123!").build())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("USER_NOT_FOUND")));
+    }
+
+    @Test
+    @DisplayName("API-ADM-01..05 (RBAC): chỉ ADMIN đang ACTIVE được phép truy cập; chưa đăng nhập/LOCKED trả 401; vai trò khác trả 403")
     void listUsersEnforcesAdminRoleOnly() throws Exception {
         CreateAdminUserRequest sampleReq = CreateAdminUserRequest.builder()
                 .email("rbac." + UUID.randomUUID().toString().substring(0, 6) + "@homestay.vn")
@@ -679,6 +799,8 @@ class AdminUserTests {
                 UpdateAdminUserRequest.builder().fullName("RBAC Patch").build());
         String statusPayload = objectMapper.writeValueAsString(
                 UpdateAdminUserStatusRequest.builder().status("LOCKED").build());
+        String resetPayload = objectMapper.writeValueAsString(
+                ResetAdminUserPasswordRequest.builder().newPassword("ResetPass123!").build());
 
         // Chưa đăng nhập -> 401
         mockMvc.perform(get("/api/v1/admin/users"))
@@ -694,6 +816,10 @@ class AdminUserTests {
         mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(statusPayload))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/admin/users/" + customer.getId() + "/reset-password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(resetPayload))
                 .andExpect(status().isUnauthorized());
 
         // Tài khoản ADMIN đang bị khóa -> 401
@@ -715,6 +841,11 @@ class AdminUserTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(statusPayload))
                 .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/admin/users/" + customer.getId() + "/reset-password")
+                        .header("Authorization", "Bearer " + lockedAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(resetPayload))
+                .andExpect(status().isUnauthorized());
 
         // DIRECTOR, MANAGER, CUSTOMER -> 403
         for (String forbiddenToken : new String[]{directorToken, managerToken, customerToken}) {
@@ -735,6 +866,11 @@ class AdminUserTests {
                             .header("Authorization", "Bearer " + forbiddenToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(statusPayload))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/admin/users/" + customer.getId() + "/reset-password")
+                            .header("Authorization", "Bearer " + forbiddenToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(resetPayload))
                     .andExpect(status().isForbidden());
         }
 

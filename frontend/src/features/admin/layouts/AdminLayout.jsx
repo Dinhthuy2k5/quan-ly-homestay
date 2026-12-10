@@ -16,8 +16,8 @@ export function AdminLayout() {
   const { user } = useAuth();
 
   return (
-    <div className="space-y-6">
-      {/* Thanh điều hướng cho màn hình nhỏ (< lg) */}
+    <div className="space-y-5">
+      {/* Thanh điều hướng gọn cho màn hình nhỏ (< lg) */}
       <div className="lg:hidden space-y-3 rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[var(--shadow-1)]">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -25,13 +25,13 @@ export function AdminLayout() {
               <Shield className="h-3.5 w-3.5 text-[var(--color-primary)]" aria-hidden="true" />
               <span>Quản trị hệ thống</span>
             </div>
-            <h1 className="truncate text-lg font-bold text-[var(--color-ink)]">
-              {user?.fullName || 'Khu vực Quản trị viên'}
+            <h1 className="truncate text-base font-bold text-[var(--color-ink)]">
+              {user?.fullName || 'Quản trị viên'}
             </h1>
           </div>
         </div>
 
-        <nav className="flex gap-1.5 overflow-x-auto pt-1 pb-1 scrollbar-none" aria-label="Menu quản trị viên di động">
+        <nav className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none" aria-label="Menu quản trị viên di động">
           {ADMIN_NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
@@ -52,88 +52,89 @@ export function AdminLayout() {
         </nav>
       </div>
 
-      {/* Bố cục 2 cột đồng bộ với ManagerLayout & DirectorLayout */}
-      <div className="flex flex-col lg:flex-row lg:items-start lg:gap-8">
-        <aside className="hidden lg:flex lg:w-68 xl:w-72 shrink-0 flex-col gap-4 lg:sticky lg:top-24">
-          {/* Thẻ thông tin vai trò Admin */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[var(--shadow-1)] space-y-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--color-primary-soft)] text-[var(--color-primary)] shadow-xs">
-                <Shield className="h-5 w-5" aria-hidden="true" />
+      {/* Bố cục 2 cột gọn gàng: sidebar 232px nhường tối đa chiều ngang cho bảng dữ liệu */}
+      <div className="flex flex-col lg:flex-row lg:items-start lg:gap-6">
+        <aside className="hidden lg:flex lg:w-58 xl:w-60 shrink-0 flex-col gap-3 lg:sticky lg:top-24">
+          <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white shadow-[var(--shadow-1)]">
+            {/* Đầu thẻ định danh Admin */}
+            <div className="border-b border-[var(--color-border)] p-4">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+                  <Shield className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
+                    Quản trị hệ thống
+                  </span>
+                  <h2 className="truncate text-sm font-bold text-[var(--color-ink)]" title={user?.fullName}>
+                    {user?.fullName || 'Quản trị viên'}
+                  </h2>
+                </div>
               </div>
-              <div className="min-w-0">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
-                  Quản trị hệ thống
-                </span>
-                <h2 className="truncate text-base font-bold text-[var(--color-ink)]" title={user?.fullName}>
-                  {user?.fullName || 'Quản trị viên'}
-                </h2>
-              </div>
+              {user?.email && (
+                <p className="mt-2 truncate text-xs text-[var(--color-muted)]" title={user.email}>
+                  {user.email}
+                </p>
+              )}
             </div>
 
-            {user?.email && (
-              <div className="border-t border-[var(--color-border)] pt-2.5 text-xs text-[var(--color-muted)] truncate">
-                {user.email}
+            {/* Danh mục điều hướng */}
+            <div className="p-2.5">
+              <div className="px-2.5 pb-1.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
+                Danh mục
               </div>
-            )}
-          </div>
-
-          {/* Menu điều hướng dọc */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-3 shadow-[var(--shadow-1)] space-y-1.5">
-            <div className="px-3 pt-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
-              Danh mục quản trị
-            </div>
-            <nav className="flex flex-col space-y-1" aria-label="Menu quản trị viên">
-              {ADMIN_NAV_ITEMS.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    `group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all ${
-                      isActive
-                        ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-bold border border-[var(--color-primary-disabled)] shadow-xs'
-                        : 'text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] border border-transparent'
-                    }`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <div className="flex items-center gap-3">
-                        <item.icon
-                          className={`h-4 w-4 shrink-0 transition-colors ${
+              <nav className="flex flex-col space-y-1" aria-label="Menu quản trị viên">
+                {ADMIN_NAV_ITEMS.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      `group flex items-center justify-between rounded-xl px-3 py-2 text-sm font-semibold transition-all ${
+                        isActive
+                          ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-bold'
+                          : 'text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <item.icon
+                            className={`h-4 w-4 shrink-0 transition-colors ${
+                              isActive
+                                ? 'text-[var(--color-primary)]'
+                                : 'text-[var(--color-muted)] group-hover:text-[var(--color-ink)]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </div>
+                        <ChevronRight
+                          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
                             isActive
-                              ? 'text-[var(--color-primary)]'
-                              : 'text-[var(--color-muted)] group-hover:text-[var(--color-ink)]'
+                              ? 'text-[var(--color-primary)] opacity-100'
+                              : 'text-[var(--color-muted)] opacity-0 group-hover:opacity-60'
                           }`}
                           aria-hidden="true"
                         />
-                        <span>{item.label}</span>
-                      </div>
-                      <ChevronRight
-                        className={`h-4 w-4 transition-transform ${
-                          isActive
-                            ? 'text-[var(--color-primary)] opacity-100 translate-x-0.5'
-                            : 'text-[var(--color-muted)] opacity-0 group-hover:opacity-60'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </>
-                  )}
-                </NavLink>
-              ))}
-            </nav>
-          </div>
-
-          {/* Ghi chú phạm vi vai trò */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-3.5 text-xs text-[var(--color-muted)] space-y-1.5">
-            <div className="flex items-center gap-2 font-semibold text-[var(--color-ink)]">
-              <ShieldCheck className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
-              <span>Phạm vi Quản trị viên</span>
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+              </nav>
             </div>
-            <p className="leading-relaxed">
-              Quản lý tài khoản và định danh toàn hệ thống (nội bộ &amp; khách hàng). Việc bổ nhiệm cơ sở và chính sách kinh doanh do Giám đốc phụ trách.
-            </p>
+
+            {/* Ghi chú phạm vi tích hợp gọn đáy sidebar */}
+            <div className="border-t border-[var(--color-border)] bg-[var(--color-surface-soft)]/60 px-4 py-3 text-[11px] leading-relaxed text-[var(--color-muted)]">
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--color-ink)]">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" aria-hidden="true" />
+                <span>Phạm vi quyền hạn</span>
+              </div>
+              <p>
+                Quản trị tài khoản &amp; định danh. Phân công cơ sở và chính sách kinh doanh thuộc Giám đốc.
+              </p>
+            </div>
           </div>
         </aside>
 

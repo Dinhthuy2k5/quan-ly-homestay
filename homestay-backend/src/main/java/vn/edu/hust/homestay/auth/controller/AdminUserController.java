@@ -15,8 +15,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import vn.edu.hust.homestay.auth.dto.AdminResetPasswordResponse;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
+import vn.edu.hust.homestay.auth.dto.ResetAdminUserPasswordRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
 import vn.edu.hust.homestay.auth.security.UserPrincipal;
@@ -33,6 +35,7 @@ import java.util.List;
  * - API-ADM-02: POST /api/v1/admin/users
  * - API-ADM-03: PATCH /api/v1/admin/users/{userId}
  * - API-ADM-04: PATCH /api/v1/admin/users/{userId}/status
+ * - API-ADM-05: POST /api/v1/admin/users/{userId}/reset-password
  */
 @RestController
 @RequestMapping("/api/v1/admin/users")
@@ -102,5 +105,17 @@ public class AdminUserController {
     ) {
         AdminUserSummaryResponse updated = adminUserService.updateUserStatus(principal, userId, request);
         return ResponseEntity.ok(ApiResponse.ok(updated));
+    }
+
+    /** API-ADM-05: Đặt lại mật khẩu hộ người dùng và thu hồi toàn bộ phiên đăng nhập cũ. */
+    @PostMapping("/{userId}/reset-password")
+    @Operation(summary = "API-ADM-05: Đặt lại mật khẩu cho người dùng")
+    public ResponseEntity<ApiResponse<AdminResetPasswordResponse>> resetUserPassword(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long userId,
+            @Valid @RequestBody ResetAdminUserPasswordRequest request
+    ) {
+        AdminResetPasswordResponse response = adminUserService.resetUserPassword(principal, userId, request);
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

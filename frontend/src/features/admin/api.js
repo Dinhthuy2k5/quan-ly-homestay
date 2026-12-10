@@ -68,3 +68,14 @@ export async function updateAdminUserStatusApi(userId, status) {
   const res = await apiClient.patch(`/admin/users/${userId}/status`, { status });
   return res.data?.data || null;
 }
+
+/**
+ * API-ADM-05 (POST): Quản trị viên đặt lại mật khẩu cho tài khoản người dùng khác
+ * và thu hồi toàn bộ phiên đăng nhập cũ.
+ */
+export async function resetAdminUserPasswordApi(userId, newPassword) {
+  const res = await apiClient.post(`/admin/users/${userId}/reset-password`, {
+    newPassword,
+  });
+  return res.data?.data || null;
+}

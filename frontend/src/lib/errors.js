@@ -90,6 +90,7 @@ export const ERROR_MESSAGES = {
   PASSWORD_POLICY_VIOLATION: 'Mật khẩu phải chứa ít nhất 8 ký tự.',
   CANNOT_LOCK_SELF: 'Bạn không thể tự khóa tài khoản Quản trị viên đang đăng nhập.',
   CANNOT_LOCK_LAST_ADMIN: 'Không thể khóa tài khoản Quản trị viên hoạt động cuối cùng của hệ thống.',
+  CANNOT_RESET_OWN_PASSWORD: 'Vui lòng sử dụng chức năng Đổi mật khẩu tại trang Tài khoản cá nhân để đổi mật khẩu của chính mình.',
   INTERNAL_ERROR: 'Có lỗi hệ thống. Vui lòng thử lại sau ít phút.',
 };
 
