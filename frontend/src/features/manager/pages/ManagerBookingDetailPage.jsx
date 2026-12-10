@@ -87,6 +87,37 @@ function formatRefundRuleLine(rule, index, sortedRules) {
   return `Hủy sát ngày nhận phòng: ${refundText}`;
 }
 
+function formatOverdueDuration(totalMinutes) {
+  const mins = Number(totalMinutes);
+  if (!Number.isFinite(mins) || mins <= 0) return '0 phút';
+  if (mins >= 60 && mins % 60 === 0) return `${mins / 60} giờ`;
+  if (mins > 60) return `${Math.floor(mins / 60)} giờ ${mins % 60} phút`;
+  return `${mins} phút`;
+}
+
+function formatLateCheckoutRuleLine(rule, index, sortedRules) {
+  if (rule?.description) return rule.description;
+  const maxMin = rule?.maxOverdueMinutes ?? rule?.max_overdue_minutes ?? null;
+  const percent = Number(rule?.surchargePercent ?? rule?.surcharge_percent ?? 0);
+  const feeText = percent <= 0
+    ? 'Miễn phụ thu (0%)'
+    : `Phụ thu ${percent}% giá đêm cuối`;
+
+  const prevMax = index > 0
+    ? (sortedRules[index - 1]?.maxOverdueMinutes ?? sortedRules[index - 1]?.max_overdue_minutes ?? null)
+    : null;
+
+  if (maxMin === null || maxMin === undefined) {
+    return prevMax != null
+      ? `Trễ trên ${formatOverdueDuration(prevMax)}: ${feeText}`
+      : `Trả phòng muộn: ${feeText}`;
+  }
+  if (prevMax == null) {
+    return `Trễ tối đa ${formatOverdueDuration(maxMin)}: ${feeText}`;
+  }
+  return `Trễ trên ${formatOverdueDuration(prevMax)} đến ${formatOverdueDuration(maxMin)}: ${feeText}`;
+}
+
 export default function ManagerBookingDetailPage() {
   const { bookingId } = useParams();
   const navigate = useNavigate();
@@ -285,6 +316,22 @@ export default function ManagerBookingDetailPage() {
         Number(a?.daysBeforeCheckIn ?? a?.days_before_checkin ?? 0)
     );
 
+    const rawLateCheckoutRules =
+      Array.isArray(parsedPolicy?.lateCheckoutRules) && parsedPolicy.lateCheckoutRules.length > 0
+        ? parsedPolicy.lateCheckoutRules
+        : Array.isArray(stay?.lateCheckoutRules)
+        ? stay.lateCheckoutRules
+        : [];
+
+    const sortedLateCheckoutRules = [...rawLateCheckoutRules].sort((a, b) => {
+      const aMax = a?.maxOverdueMinutes ?? a?.max_overdue_minutes;
+      const bMax = b?.maxOverdueMinutes ?? b?.max_overdue_minutes;
+      if (aMax == null && bMax == null) return 0;
+      if (aMax == null) return 1;
+      if (bMax == null) return -1;
+      return Number(aMax) - Number(bMax);
+    });
+
     return {
       checkInTime: parsedPolicy?.checkInTime || stay?.checkInTime || CHECK_IN_TIME,
       checkOutDeadline: parsedPolicy?.checkOutDeadline || stay?.checkOutDeadline || CHECK_OUT_DEADLINE,
@@ -298,6 +345,7 @@ export default function ManagerBookingDetailPage() {
       maxAdvanceDays: parsedPolicy?.maxAdvanceDays ?? bookingPol?.maxAdvanceDays ?? 365,
       adjustMinDaysBefore: parsedPolicy?.adjustMinDaysBefore ?? bookingPol?.adjustMinDaysBefore ?? 3,
       refundRules: sortedRefundRules,
+      lateCheckoutRules: sortedLateCheckoutRules,
       houseRules: Array.isArray(stay?.houseRules) ? stay.houseRules.filter(Boolean) : [],
     };
   })();
@@ -1282,6 +1330,23 @@ export default function ManagerBookingDetailPage() {
                   </li>
                 </ul>
               </div>
+
+              {/* 2b. Biểu phụ thu trả phòng muộn */}
+              {effectivePolicy.lateCheckoutRules.length > 0 && (
+                <div className="md:col-span-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
+                  <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
+                    <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>Phụ thu trả phòng muộn (tính theo giá đêm cuối)</span>
+                  </div>
+                  <ul className="space-y-1.5 pl-4 list-disc text-[var(--color-body)]">
+                    {effectivePolicy.lateCheckoutRules.map((rule, idx) => (
+                      <li key={rule.maxOverdueMinutes ?? rule.max_overdue_minutes ?? `late-${idx}`}>
+                        {formatLateCheckoutRuleLine(rule, idx, effectivePolicy.lateCheckoutRules)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* 3. Chính sách hủy & hoàn tiền */}
               {effectivePolicy.refundRules.length > 0 && (
