@@ -4,7 +4,10 @@ export const DEFAULT_PAGE_SIZE = 10;
 export const MAX_PAGE_SIZE = 100;
 
 export const PROVINCE_DESCRIPTIONS = {
-  'Hòa Bình': 'Nơi nghỉ dưỡng giữa núi rừng Tây Bắc.',
-  'Sơn La': 'Khám phá bản làng và thiên nhiên vùng cao.',
-  'Lào Cai': 'Nghỉ ngơi giữa núi non và những cung đường nhiều trải nghiệm.',
+  'Hòa Bình': 'Thung lũng xanh mát, nếp nhà sàn yên bình giữa núi rừng Mai Châu.',
+  'Sơn La': 'Cao nguyên chè, rừng thông bản Áng và khí hậu trong lành quanh năm.',
+  'Lào Cai': 'Săn mây đỉnh núi, ruộng bậc thang và không gian nghỉ dưỡng bản địa Sa Pa.',
+  'Lâm Đồng': 'Rừng thông mờ sương, không khí se lạnh và nhịp sống chậm tại Đà Lạt.',
+  'Ninh Bình': 'Non nước hữu tình giữa núi đá vôi Tràng An và đồng lúa Tam Cốc.',
+  'Hà Giang': 'Cung đường hùng vĩ, bản làng đá cổ và vẻ đẹp nguyên sơ cực Bắc.',
 };
