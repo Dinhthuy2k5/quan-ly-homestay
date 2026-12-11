@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { adjustCustomerBookingApi, fetchCustomerBookingDetailApi } from '../api';
-import { searchAvailableRooms } from '../../homestays/api';
+import { fetchHomestayPolicies, searchAvailableRooms } from '../../homestays/api';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import { formatDate, formatVnd, getNextDate, nightsBetween } from '../../../lib/format';
 import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
@@ -34,22 +34,32 @@ export default function CustomerAdjustBookingPage() {
   const location = useLocation();
 
   const [booking, setBooking] = useState(location.state?.booking || null);
+  const [homestayPolicies, setHomestayPolicies] = useState(null);
   const [loadingInitial, setLoadingInitial] = useState(!location.state?.booking);
   const [fetchError, setFetchError] = useState('');
 
   // Tải chi tiết booking nếu truy cập trực tiếp bằng URL hoặc làm mới dữ liệu
   useEffect(() => {
     let active = true;
-    if (!booking) {
-      setLoadingInitial(true);
-    }
-    setFetchError('');
-    fetchCustomerBookingDetailApi(bookingId)
-      .then((data) => {
+    const loadDetail = async () => {
+      if (!booking) {
+        setLoadingInitial(true);
+      }
+      setFetchError('');
+      try {
+        const data = await fetchCustomerBookingDetailApi(bookingId);
         if (!active) return;
         setBooking(data);
-      })
-      .catch((err) => {
+        if (data?.homestayId) {
+          fetchHomestayPolicies(data.homestayId)
+            .then((policyData) => {
+              if (active) setHomestayPolicies(policyData);
+            })
+            .catch(() => {
+              // Giữ fallback nếu không tải được policy
+            });
+        }
+      } catch (err) {
         if (!active) return;
         const code = err.response?.data?.error?.code;
         if (code === 'BOOKING_NOT_OWNED') {
@@ -59,10 +69,11 @@ export default function CustomerAdjustBookingPage() {
         } else {
           setFetchError(getErrorMessage(err) || 'Không thể tải thông tin đơn đặt phòng.');
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoadingInitial(false);
-      });
+      }
+    };
+    loadDetail();
 
     return () => {
       active = false;
@@ -70,15 +81,24 @@ export default function CustomerAdjustBookingPage() {
   }, [bookingId]);
 
   const isConfirmed = booking?.status === 'CONFIRMED';
+  const adjustMinDaysBefore =
+    homestayPolicies?.bookingPolicy?.adjustMinDaysBefore ??
+    booking?.appliedPolicy?.adjustMinDaysBefore ??
+    3;
 
-  // Tính ngày check-in tối thiểu cho phép theo chính sách (CONFIRMED: tối thiểu trước 3 ngày)
+  const [todayMidnightMs] = useState(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  });
+
+  // Tính ngày check-in tối thiểu cho phép theo chính sách động của homestay
   const minCheckInStr = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const minDays = isConfirmed ? 3 : 0;
-    today.setDate(today.getDate() + minDays);
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  }, [isConfirmed]);
+    const date = new Date(todayMidnightMs);
+    const minDays = isConfirmed ? adjustMinDaysBefore : 0;
+    date.setDate(date.getDate() + minDays);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }, [todayMidnightMs, isConfirmed, adjustMinDaysBefore]);
 
   // Form states
   const [checkInDate, setCheckInDate] = useState('');
@@ -234,7 +254,7 @@ export default function CustomerAdjustBookingPage() {
     if (checkInDate < minCheckInStr) {
       setFormError(
         isConfirmed
-          ? `Chính sách homestay yêu cầu điều chỉnh trước ngày nhận phòng tối thiểu 3 ngày (từ ${formatDate(minCheckInStr)} trở đi).`
+          ? `Chính sách homestay yêu cầu điều chỉnh trước ngày nhận phòng tối thiểu ${adjustMinDaysBefore} ngày (từ ${formatDate(minCheckInStr)} trở đi).`
           : 'Ngày nhận phòng không được ở trong quá khứ.'
       );
       return;
@@ -276,7 +296,7 @@ export default function CustomerAdjustBookingPage() {
     } catch (err) {
       const code = err.response?.data?.error?.code;
       if (code === 'ADJUSTMENT_WINDOW_CLOSED') {
-        setFormError('Đơn phòng đã qua thời hạn được phép điều chỉnh theo chính sách (ít nhất 3 ngày trước ngày nhận phòng).');
+        setFormError(`Đơn phòng đã qua thời hạn được phép điều chỉnh theo chính sách (ít nhất ${adjustMinDaysBefore} ngày trước ngày nhận phòng).`);
       } else if (code === 'ROOM_NOT_AVAILABLE') {
         setFormError('Một hoặc nhiều phòng không còn trống trong khoảng thời gian đã chọn (đã được đặt bởi đơn khác).');
       } else if (code === 'ROOM_LOCKED') {
@@ -452,7 +472,7 @@ export default function CustomerAdjustBookingPage() {
             </div>
             <p className="text-sm sm:text-base text-[var(--color-body)] leading-relaxed">
               {isConfirmed
-                ? 'Bạn có thể thay đổi ngày lưu trú hoặc đổi/thêm/bớt phòng nếu còn ít nhất 3 ngày trước ngày nhận phòng. Tiền cọc bạn đã thanh toán được GIỮ NGUYÊN; hệ thống tính lại tổng tiền phòng mới, số tiền thừa hoặc thiếu sẽ được quyết toán toàn bộ lúc bạn trả phòng (Check-out).'
+                ? `Bạn có thể thay đổi ngày lưu trú hoặc đổi/thêm/bớt phòng nếu còn ít nhất ${adjustMinDaysBefore} ngày trước ngày nhận phòng. Tiền cọc bạn đã thanh toán được GIỮ NGUYÊN; hệ thống tính lại tổng tiền phòng mới, số tiền thừa hoặc thiếu sẽ được quyết toán toàn bộ lúc bạn trả phòng (Check-out).`
                 : 'Bạn có thể thay đổi ngày, số khách hoặc đổi/thêm/bớt phòng. Tổng tiền phòng và số tiền cọc cần thanh toán sẽ được tự động tính toán lại theo bảng giá các đêm lưu trú mới.'}
             </p>
           </div>

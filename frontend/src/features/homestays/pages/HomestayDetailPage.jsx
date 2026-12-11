@@ -656,7 +656,7 @@ export function HomestayDetailPage() {
             <div><h2 className="text-lg font-semibold text-[var(--color-ink)]">Cần tư vấn thêm?</h2><p className="mt-1 text-sm text-[var(--color-muted)]">Gọi homestay để hỏi về phòng và ngày lưu trú mong muốn.</p></div>
             {homestay.hotlinePhone ? <a href={`tel:${homestay.hotlinePhone}`} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-[var(--color-primary)] px-5 font-semibold text-white hover:bg-[var(--color-primary-hover)]"><Phone aria-hidden="true" className="h-4 w-4" />Gọi {homestay.hotlinePhone}</a> : <p className="text-sm text-[var(--color-muted)]">Chưa cập nhật hotline.</p>}
           </div>
-          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-[var(--color-border)] pt-4 text-sm text-[var(--color-body)]"><p>Nhận phòng từ {CHECK_IN_TIME}</p><p>Trả phòng đến hết {CHECK_OUT_DEADLINE}</p></div>
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-[var(--color-border)] pt-4 text-sm text-[var(--color-body)]"><p>Nhận phòng từ {policies?.stayPolicy?.checkInTime || CHECK_IN_TIME}</p><p>Trả phòng đến hết {policies?.stayPolicy?.checkOutDeadline || CHECK_OUT_DEADLINE}</p></div>
         </aside>
       </div>
 
@@ -707,6 +707,7 @@ export function HomestayDetailPage() {
 
               <button
                 type="button"
+                disabled={guestCount > totalSelectedCapacity}
                 onClick={() => {
                   const params = new URLSearchParams({
                     checkIn: checkInDate,
@@ -716,9 +717,13 @@ export function HomestayDetailPage() {
                   });
                   navigate(`/homestays/${homestayId}/book?${params.toString()}`);
                 }}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-6 text-sm font-bold text-white shadow-xs hover:bg-[var(--color-primary-hover)] transition-colors"
+                className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-6 text-sm font-bold text-white shadow-xs hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50 transition-colors cursor-pointer"
               >
-                <span>Tiến hành đặt {selectedRooms.length} phòng</span>
+                <span>
+                  {guestCount > totalSelectedCapacity
+                    ? 'Cần chọn thêm phòng'
+                    : `Tiến hành đặt ${selectedRooms.length} phòng`}
+                </span>
               </button>
             </div>
           </div>

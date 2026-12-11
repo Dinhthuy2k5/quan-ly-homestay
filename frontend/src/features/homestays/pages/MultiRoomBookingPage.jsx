@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, Building2, CalendarDays, CheckCircle2, LoaderCircle, Users } from 'lucide-react';
-import { createCustomerBooking, fetchHomestayDetail, searchAvailableRooms } from '../api';
+import { AlertCircle, ArrowLeft, Building2, CalendarDays, CheckCircle2, LoaderCircle, RotateCcw, Users } from 'lucide-react';
+import { createCustomerBooking, fetchHomestayDetail, fetchHomestayPolicies, fetchHomestayServices, searchAvailableRooms } from '../api';
 import BookingServiceSelector from '../components/BookingServiceSelector';
 import { useAuth } from '../../auth/context/useAuth';
 import OptionalNotePicker from '../../../components/ui/OptionalNotePicker';
@@ -23,6 +23,8 @@ export default function MultiRoomBookingPage() {
 
   const [homestay, setHomestay] = useState(null);
   const [rooms, setRooms] = useState([]);
+  const [policies, setPolicies] = useState(null);
+  const [serviceCatalog, setServiceCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [guestCount, setGuestCount] = useState(initialGuestCount);
@@ -34,30 +36,67 @@ export default function MultiRoomBookingPage() {
 
   useEffect(() => {
     let active = true;
-    if (!checkInDate || !checkOutDate || checkOutDate <= checkInDate || requestedRoomIds.length === 0) {
-      setLoadError('Thiếu ngày lưu trú hoặc danh sách phòng. Hãy chọn phòng lại từ trang homestay.');
-      setLoading(false);
-      return () => { active = false; };
-    }
-    setLoading(true);
-    Promise.all([
-      fetchHomestayDetail(homestayId),
-      searchAvailableRooms({ homestayId, checkInDate, checkOutDate, guestCount: 1, page: 0, size: 100 }),
-    ])
-      .then(([detail, availability]) => {
+    const loadBookingData = async () => {
+      if (!checkInDate || !checkOutDate || checkOutDate <= checkInDate || requestedRoomIds.length === 0) {
+        setLoadError('Thiếu ngày lưu trú hoặc danh sách phòng. Hãy chọn phòng lại từ trang homestay.');
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      try {
+        const [detailRes, availabilityRes, policyRes, servicesRes] = await Promise.allSettled([
+          fetchHomestayDetail(homestayId),
+          searchAvailableRooms({ homestayId, checkInDate, checkOutDate, guestCount: 1, page: 0, size: 100 }),
+          fetchHomestayPolicies(homestayId),
+          fetchHomestayServices(homestayId),
+        ]);
         if (!active) return;
-        setHomestay(detail);
-        setRooms((availability.items || []).filter((room) => requestedRoomIds.includes(String(room.roomId ?? room.id))));
+
+        if (detailRes.status === 'rejected') throw detailRes.reason;
+        if (availabilityRes.status === 'rejected') throw availabilityRes.reason;
+
+        setHomestay(detailRes.value);
+        setRooms((availabilityRes.value.items || []).filter((room) => requestedRoomIds.includes(String(room.roomId ?? room.id))));
+        setPolicies(policyRes.status === 'fulfilled' ? policyRes.value : null);
+        setServiceCatalog(servicesRes.status === 'fulfilled' ? servicesRes.value || [] : []);
         setLoadError('');
-      })
-      .catch((error) => { if (active) setLoadError(getErrorMessage(error) || 'Không tải được thông tin đặt phòng.'); })
-      .finally(() => { if (active) setLoading(false); });
+      } catch (error) {
+        if (active) setLoadError(getErrorMessage(error) || 'Không tải được thông tin đặt phòng.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadBookingData();
     return () => { active = false; };
   }, [homestayId, checkInDate, checkOutDate, requestedRoomIds]);
 
+  const checkInTime = policies?.stayPolicy?.checkInTime || CHECK_IN_TIME;
+  const checkOutDeadline = policies?.stayPolicy?.checkOutDeadline || CHECK_OUT_DEADLINE;
+  const depositPercent = policies?.paymentPolicy?.depositPercent ?? 30;
+  const holdHours = policies?.paymentPolicy?.holdHours ?? 24;
+  const refundRules = policies?.cancellationPolicy?.refundRules || [];
+
+  const servicePriceMap = useMemo(() => {
+    const map = new Map();
+    for (const item of serviceCatalog) {
+      map.set(String(item.id), Number(item.unitPrice || 0));
+    }
+    return map;
+  }, [serviceCatalog]);
+
+  const estimatedServicesTotal = useMemo(
+    () =>
+      services.reduce((sum, line) => {
+        const unitPrice = servicePriceMap.get(String(line.serviceId)) || 0;
+        const qty = Math.max(0, Number(line.quantity || 0));
+        return sum + unitPrice * qty;
+      }, 0),
+    [services, servicePriceMap]
+  );
+
   const totalCapacity = rooms.reduce((sum, room) => sum + Number(room.maxGuests || 0), 0);
   const totalRoomPrice = rooms.reduce((sum, room) => sum + Number(room.roomTotalPrice || 0), 0);
-  const depositAmount = Math.ceil((totalRoomPrice * 30) / 100);
+  const depositAmount = Math.ceil((totalRoomPrice * depositPercent) / 100);
   const nights = checkInDate && checkOutDate ? nightsBetween(checkInDate, checkOutDate) : 0;
   const roomIds = rooms.map((room) => Number(room.roomId ?? room.id));
   const backParams = new URLSearchParams({ checkIn: checkInDate, checkOut: checkOutDate, guests: String(guestCount), rooms: requestedRoomIds.join(',') });
@@ -111,8 +150,8 @@ export default function MultiRoomBookingPage() {
           <section className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-white p-5 sm:p-7">
             <h2 className="text-lg font-semibold text-[var(--color-ink)]">Thông tin lưu trú</h2>
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-4"><p className="text-xs font-medium text-[var(--color-muted)]">Nhận phòng</p><p className="mt-1 flex items-center gap-2 font-semibold text-[var(--color-ink)]"><CalendarDays className="h-4 w-4" />{formatDate(checkInDate)}</p><p className="mt-1 text-xs text-[var(--color-muted)]">Từ {CHECK_IN_TIME}</p></div>
-              <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-4"><p className="text-xs font-medium text-[var(--color-muted)]">Trả phòng</p><p className="mt-1 flex items-center gap-2 font-semibold text-[var(--color-ink)]"><CalendarDays className="h-4 w-4" />{formatDate(checkOutDate)}</p><p className="mt-1 text-xs text-[var(--color-muted)]">Đến hết {CHECK_OUT_DEADLINE}</p></div>
+              <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-4"><p className="text-xs font-medium text-[var(--color-muted)]">Nhận phòng</p><p className="mt-1 flex items-center gap-2 font-semibold text-[var(--color-ink)]"><CalendarDays className="h-4 w-4" />{formatDate(checkInDate)}</p><p className="mt-1 text-xs text-[var(--color-muted)]">Từ {checkInTime}</p></div>
+              <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-4"><p className="text-xs font-medium text-[var(--color-muted)]">Trả phòng</p><p className="mt-1 flex items-center gap-2 font-semibold text-[var(--color-ink)]"><CalendarDays className="h-4 w-4" />{formatDate(checkOutDate)}</p><p className="mt-1 text-xs text-[var(--color-muted)]">Đến hết {checkOutDeadline}</p></div>
             </div>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] bg-[var(--color-surface-soft)] p-4">
               <span className="text-sm text-[var(--color-body)]">{nights} đêm · {rooms.length} phòng · Sức chứa tối đa {totalCapacity} khách</span>
@@ -141,9 +180,40 @@ export default function MultiRoomBookingPage() {
           </section>
           <section className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-white p-5 sm:p-6">
             <h2 className="text-lg font-semibold text-[var(--color-ink)]">Tóm tắt giá</h2>
-            <div className="mt-4 flex items-center justify-between gap-3 text-sm text-[var(--color-body)]"><span>Tiền phòng · {rooms.length} phòng · {nights} đêm</span><strong className="text-[var(--color-ink)]">{formatVnd(totalRoomPrice)}</strong></div>
-            <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]">Dịch vụ chỉ được tính phí khi homestay xác nhận đã sử dụng.</p>
-            <div className="mt-4 border-t border-[var(--color-border)] pt-4"><div className="flex items-center justify-between gap-3"><span className="font-semibold text-[var(--color-ink)]">Tiền đặt cọc (30%)</span><strong className="text-lg text-[var(--color-ink)]">{formatVnd(depositAmount)}</strong></div><p className="mt-1 text-xs text-[var(--color-muted)]">Chuyển khoản sau khi gửi yêu cầu đặt phòng.</p></div>
+            <div className="mt-4 flex items-center justify-between gap-3 text-sm text-[var(--color-body)]"><span>Tiền phòng · {rooms.length} phòng · {nights} đêm</span><strong className="tabular-nums text-[var(--color-ink)]">{formatVnd(totalRoomPrice)}</strong></div>
+            {estimatedServicesTotal > 0 && (
+              <div className="mt-2 flex items-center justify-between gap-3 text-sm text-[var(--color-body)]">
+                <span>Dịch vụ dự kiến ({services.length} mục)</span>
+                <strong className="tabular-nums text-[var(--color-ink)]">{formatVnd(estimatedServicesTotal)}</strong>
+              </div>
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]">Dịch vụ chỉ được tính phí khi homestay xác nhận đã sử dụng (không cộng vào tiền cọc).</p>
+            <div className="mt-4 border-t border-[var(--color-border)] pt-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-semibold text-[var(--color-ink)]">Tiền đặt cọc ({depositPercent}%)</span>
+                <strong className="text-lg tabular-nums text-[var(--color-primary)]">{formatVnd(depositAmount)}</strong>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
+                Thanh toán đặt cọc qua <strong>VNPay trực tuyến</strong> hoặc <strong>chuyển khoản ngân hàng</strong> trong vòng {holdHours} giờ sau khi tạo đơn.
+              </p>
+            </div>
+
+            {refundRules.length > 0 && (
+              <div className="mt-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/60 p-3.5 text-xs">
+                <p className="flex items-center gap-1.5 font-semibold text-[var(--color-ink)]">
+                  <RotateCcw className="h-3.5 w-3.5 text-[var(--color-primary)]" aria-hidden="true" />
+                  <span>Chính sách hủy & hoàn cọc</span>
+                </p>
+                <ul className="mt-2 space-y-1 text-[var(--color-body)]">
+                  {refundRules.map((rule) => (
+                    <li key={rule.daysBeforeCheckIn} className="flex items-center justify-between gap-2">
+                      <span>{rule.daysBeforeCheckIn > 0 ? `Trước ≥ ${rule.daysBeforeCheckIn} ngày` : 'Sát ngày / Không đến'}</span>
+                      <strong className="text-[var(--color-ink)]">Hoàn {rule.refundPercent}% cọc</strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {submitError && (
               <div role="alert" className="mt-4 flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] p-3 text-sm text-[var(--color-danger)]">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

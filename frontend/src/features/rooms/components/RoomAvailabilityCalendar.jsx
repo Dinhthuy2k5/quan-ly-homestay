@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, LoaderCircle, Search, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LoaderCircle, RefreshCw, Users } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchRoomAvailability } from '../api';
 import { createCustomerBooking, searchAvailableRooms } from '../../homestays/api';
-import { formatVnd, nightsBetween } from '../../../lib/format';
+import { formatDate, formatVnd, nightsBetween } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
 import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 import { useAuth } from '../../auth/context/useAuth';
@@ -85,7 +85,7 @@ function MonthCalendar({ month, checkIn, checkOut, unavailable, onSelect }) {
   );
 }
 
-export function RoomAvailabilityCalendar({ room }) {
+export function RoomAvailabilityCalendar({ room, policies = null }) {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -103,12 +103,20 @@ export function RoomAvailabilityCalendar({ room }) {
   const [quote, setQuote] = useState(null);
   const [quoteError, setQuoteError] = useState('');
   const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteRetryKey, setQuoteRetryKey] = useState(0);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState('');
   const [bookingErrorCode, setBookingErrorCode] = useState('');
   const [bookingNote, setBookingNote] = useState('');
   const [bookingServices, setBookingServices] = useState([]);
   const [dateError, setDateError] = useState('');
+
+  const checkInTime = policies?.stayPolicy?.checkInTime || CHECK_IN_TIME;
+  const checkOutDeadline = policies?.stayPolicy?.checkOutDeadline || CHECK_OUT_DEADLINE;
+  const depositPercent = policies?.paymentPolicy?.depositPercent ?? 30;
+  const maxGuests = Number(room.maxGuests || 0);
+  const exceedsCapacity = maxGuests > 0 && guestCount > maxGuests;
+  const hasValidDateRange = Boolean(checkIn && checkOut && checkOut > checkIn);
 
   useEffect(() => {
     let active = true;
@@ -118,6 +126,57 @@ export function RoomAvailabilityCalendar({ room }) {
       .finally(() => { if (active) setCalendarLoading(false); });
     return () => { active = false; };
   }, [room.id]);
+
+  // Tự động tra cứu tình trạng trống và báo giá chi tiết từng đêm ngay khi khách chọn đủ ngày & số khách hợp lệ
+  useEffect(() => {
+    if (!hasValidDateRange || exceedsCapacity) {
+      return undefined;
+    }
+
+    let active = true;
+    const homestayId = room.homestay?.id || room.homestayId;
+
+    const loadQuote = async () => {
+      setQuoteLoading(true);
+      setQuoteError('');
+      setQuote(null);
+      setBookingError('');
+      setBookingErrorCode('');
+      try {
+        let page = 0;
+        let totalPages = 1;
+        let found = null;
+        while (!found && page < totalPages) {
+          const result = await searchAvailableRooms({
+            homestayId,
+            checkInDate: checkIn,
+            checkOutDate: checkOut,
+            guestCount,
+            page,
+            size: 100,
+          });
+          found = result.items.find((item) => Number(item.roomId) === Number(room.id)) ?? null;
+          totalPages = result.totalPages ?? totalPages;
+          page += 1;
+        }
+        if (!active) return;
+        if (found) {
+          setQuote(found);
+        } else {
+          setQuoteError('Phòng không còn trống trong khoảng ngày đã chọn. Hãy thử ngày khác.');
+        }
+      } catch (error) {
+        if (active) setQuoteError(getErrorMessage(error));
+      } finally {
+        if (active) setQuoteLoading(false);
+      }
+    };
+
+    loadQuote();
+    return () => {
+      active = false;
+    };
+  }, [hasValidDateRange, exceedsCapacity, checkIn, checkOut, guestCount, room.id, room.homestay?.id, room.homestayId, quoteRetryKey]);
 
   const lastNavigableMonth = useMemo(() => new Date(RANGE_END.getFullYear(), RANGE_END.getMonth() - 1, 1), []);
   const canGoBack = firstMonth > new Date(today.getFullYear(), today.getMonth(), 1);
@@ -139,43 +198,15 @@ export function RoomAvailabilityCalendar({ room }) {
     setCheckOut(selectedDate);
   };
 
-  const checkRoom = async () => {
-    setDateError(''); setQuoteError(''); setQuote(null); setBookingError('');
-    if (!checkIn || !checkOut || checkOut <= checkIn) {
-      setDateError('Chọn ngày nhận phòng và ngày trả phòng để kiểm tra.');
-      return;
-    }
-    if (guestCount > Number(room.maxGuests || 0)) {
-      setDateError(`Phòng này tối đa ${room.maxGuests} khách.`);
-      return;
-    }
-    setQuoteLoading(true);
-    try {
-      let page = 0;
-      let totalPages = 1;
-      let found = null;
-      while (!found && page < totalPages) {
-        const result = await searchAvailableRooms({
-          homestayId: room.homestay?.id,
-          checkInDate: checkIn,
-          checkOutDate: checkOut,
-          guestCount,
-          page,
-          size: 100,
-        });
-        found = result.items.find((item) => Number(item.roomId) === Number(room.id)) ?? null;
-        totalPages = result.totalPages ?? totalPages;
-        page += 1;
-      }
-      if (found) setQuote(found); else setQuoteError('Phòng không còn trống trong khoảng ngày đã chọn. Hãy thử ngày khác.');
-    } catch (error) { setQuoteError(getErrorMessage(error)); }
-    finally { setQuoteLoading(false); }
-  };
-
   const createBooking = async () => {
     if (!isAuthenticated) {
-      const redirect = encodeURIComponent(`${location.pathname}${location.search}`);
-      navigate(`/login?redirect=${redirect}`);
+      const nextParams = new URLSearchParams(location.search);
+      if (checkIn) nextParams.set('checkIn', checkIn);
+      if (checkOut) nextParams.set('checkOut', checkOut);
+      if (guestCount) nextParams.set('guests', String(guestCount));
+      const queryStr = nextParams.toString();
+      const redirectTarget = `${location.pathname}${queryStr ? `?${queryStr}` : ''}#availability`;
+      navigate(`/login?redirect=${encodeURIComponent(redirectTarget)}`);
       return;
     }
     if (user?.role !== 'CUSTOMER') return;
@@ -184,7 +215,7 @@ export function RoomAvailabilityCalendar({ room }) {
     setBookingErrorCode('');
     try {
       const result = await createCustomerBooking({
-        homestayId: room.homestay?.id,
+        homestayId: room.homestay?.id || room.homestayId,
         roomIds: [room.id],
         checkInDate: checkIn,
         checkOutDate: checkOut,
@@ -203,6 +234,8 @@ export function RoomAvailabilityCalendar({ room }) {
 
   const clearDates = () => { setCheckIn(''); setCheckOut(''); setQuote(null); setQuoteError(''); setDateError(''); setBookingError(''); setBookingErrorCode(''); };
   const months = [firstMonth, addMonths(firstMonth, 1)];
+  const activeQuote = hasValidDateRange && !exceedsCapacity ? quote : null;
+  const estimatedDeposit = activeQuote ? Math.ceil((activeQuote.roomTotalPrice * depositPercent) / 100) : 0;
 
   return (
     <section id="availability" className="scroll-mt-28 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-white p-4 shadow-[var(--shadow-1)] sm:p-6">
@@ -220,8 +253,8 @@ export function RoomAvailabilityCalendar({ room }) {
           </div>
           {calendarLoading ? <div className="flex min-h-60 items-center justify-center gap-2 text-sm text-[var(--color-muted)]"><LoaderCircle className="h-4 w-4 animate-spin" />Đang tải lịch phòng…</div> : calendarError ? <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{calendarError}</p> : <div className="flex flex-col gap-6 sm:flex-row sm:gap-8">{months.map((month) => <MonthCalendar key={`${month.getFullYear()}-${month.getMonth()}`} month={month} checkIn={checkIn} checkOut={checkOut} unavailable={unavailable} onSelect={onSelectDate} />)}</div>}
           <div className="mt-4 flex min-h-7 items-center justify-between gap-3 text-sm">
-            <p className={dateError ? 'text-rose-700' : 'text-[var(--color-muted)]'} role={dateError ? 'alert' : undefined}>{dateError || (checkIn && checkOut ? `${nights} đêm · ${checkIn} – ${checkOut}` : 'Chọn ngày nhận phòng, sau đó chọn ngày trả phòng.')}</p>
-            {(checkIn || checkOut) && <button type="button" onClick={clearDates} className="shrink-0 font-semibold underline underline-offset-4">Xóa ngày</button>}
+            <p className={dateError ? 'text-rose-700' : 'text-[var(--color-muted)]'} role={dateError ? 'alert' : undefined}>{dateError || (checkIn && checkOut ? `${nights} đêm · ${formatDate(checkIn)} – ${formatDate(checkOut)}` : 'Chọn ngày nhận phòng, sau đó chọn ngày trả phòng để xem báo giá tự động.')}</p>
+            {(checkIn || checkOut) && <button type="button" onClick={clearDates} className="shrink-0 font-semibold underline underline-offset-4 cursor-pointer">Xóa ngày</button>}
           </div>
         </div>
 
@@ -229,36 +262,64 @@ export function RoomAvailabilityCalendar({ room }) {
           <div className="grid gap-6 lg:grid-cols-2 lg:gap-8">
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="text-2xl font-semibold tabular-nums text-[var(--color-ink)]">{quote ? formatVnd(quote.roomTotalPrice) : room.nightlyPrice == null ? 'Chưa thiết lập giá' : formatVnd(room.nightlyPrice)}</span>
-                <span className="text-sm text-[var(--color-muted)]">{quote ? `cho ${nights} đêm` : '/ đêm'}</span>
+                <span className="text-2xl font-semibold tabular-nums text-[var(--color-ink)]">{activeQuote ? formatVnd(activeQuote.roomTotalPrice) : room.nightlyPrice == null ? 'Chưa thiết lập giá' : formatVnd(room.nightlyPrice)}</span>
+                <span className="text-sm text-[var(--color-muted)]">{activeQuote ? `cho ${nights} đêm` : '/ đêm'}</span>
               </div>
-              <p className="mt-1 text-sm text-[var(--color-muted)]">{quote ? 'Giá đã tính theo từng đêm và quy tắc giá đang áp dụng.' : 'Giá cuối cùng có thể thay đổi theo ngày lưu trú.'}</p>
+              <p className="mt-1 text-sm text-[var(--color-muted)]">{activeQuote ? 'Giá đã tính tự động theo từng đêm và quy tắc giá đang áp dụng.' : 'Chọn ngày nhận và trả phòng trên lịch để tự động tính giá từng đêm.'}</p>
               <div className="mt-5 grid grid-cols-2 overflow-hidden rounded-t-xl border border-[var(--color-border)] bg-white">
-                <div className="p-3.5"><p className="text-[10px] font-bold uppercase tracking-wide text-[var(--color-muted)]">Nhận phòng</p><p className="mt-1 text-sm font-medium">{checkIn || 'Thêm ngày'}</p></div>
-                <div className="border-l border-[var(--color-border)] p-3.5"><p className="text-[10px] font-bold uppercase tracking-wide text-[var(--color-muted)]">Trả phòng</p><p className="mt-1 text-sm font-medium">{checkOut || 'Thêm ngày'}</p></div>
+                <div className="p-3.5"><p className="text-[10px] font-bold uppercase tracking-wide text-[var(--color-muted)]">Nhận phòng</p><p className="mt-1 text-sm font-medium tabular-nums">{checkIn ? formatDate(checkIn) : 'Chọn trên lịch'}</p></div>
+                <div className="border-l border-[var(--color-border)] p-3.5"><p className="text-[10px] font-bold uppercase tracking-wide text-[var(--color-muted)]">Trả phòng</p><p className="mt-1 text-sm font-medium tabular-nums">{checkOut ? formatDate(checkOut) : 'Chọn trên lịch'}</p></div>
               </div>
               <label className="block rounded-b-xl border border-t-0 border-[var(--color-border)] bg-white p-3.5">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-[var(--color-muted)]">Số khách</span>
-                <span className="mt-1 flex items-center gap-2"><Users aria-hidden="true" className="h-4 w-4 text-[var(--color-muted)]" /><input type="number" min="1" max={room.maxGuests || 255} value={guestCount} onChange={(event) => { setGuestCount(Math.max(1, Number(event.target.value) || 1)); setQuote(null); setBookingError(''); }} aria-label="Số khách" className="w-full bg-transparent text-sm focus-visible:outline-none" /><span className="shrink-0 text-xs text-[var(--color-muted)]">tối đa {room.maxGuests}</span></span>
+                <span className="mt-1 flex items-center gap-2"><Users aria-hidden="true" className="h-4 w-4 text-[var(--color-muted)]" /><input type="number" min="1" max={room.maxGuests || 255} value={guestCount} onChange={(event) => { setGuestCount(Math.max(1, Number(event.target.value) || 1)); setBookingError(''); }} aria-label="Số khách" className="w-full bg-transparent text-sm focus-visible:outline-none" /><span className="shrink-0 text-xs text-[var(--color-muted)]">tối đa {room.maxGuests}</span></span>
               </label>
-              <button type="button" disabled={quoteLoading || calendarLoading} onClick={checkRoom} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-4 font-semibold text-white transition-colors hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55">{quoteLoading ? <><LoaderCircle className="h-4 w-4 animate-spin" />Đang kiểm tra…</> : <><Search className="h-4 w-4" />Kiểm tra phòng và giá</>}</button>
-              <p className="mt-3 text-center text-xs text-[var(--color-muted)]">Nhận phòng từ {CHECK_IN_TIME} · Trả phòng đến hết {CHECK_OUT_DEADLINE}</p>
-              {quoteError && <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{quoteError}</p>}
-              {quote && <div className="mt-5 space-y-3 rounded-xl border border-[var(--color-border)] bg-white p-4">
-                <p className="font-semibold text-emerald-700">Phòng còn trống</p>
-                {quote.quotedNights.map((night) => <div key={night.stayDate} className="flex justify-between gap-4 text-sm text-[var(--color-body)]"><span>{night.stayDate}</span><span className="font-medium tabular-nums">{formatVnd(night.nightlyPrice)}</span></div>)}
-                <p className="flex justify-between border-t border-[var(--color-border)] pt-3 text-sm font-semibold"><span>Tổng tiền phòng</span><span>{formatVnd(quote.roomTotalPrice)}</span></p>
+
+              {exceedsCapacity && (
+                <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
+                  Phòng này tối đa {room.maxGuests} khách. Bạn có thể giảm số khách hoặc chọn kết hợp nhiều phòng.
+                </p>
+              )}
+
+              {quoteLoading && (
+                <div role="status" className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white p-3.5 text-sm text-[var(--color-muted)]">
+                  <LoaderCircle className="h-4 w-4 animate-spin text-[var(--color-primary)]" />
+                  <span>Đang kiểm tra phòng trống và tính giá từng đêm…</span>
+                </div>
+              )}
+
+              <p className="mt-3 text-center text-xs text-[var(--color-muted)]">Nhận phòng từ {checkInTime} · Trả phòng đến hết {checkOutDeadline}</p>
+
+              {!quoteLoading && quoteError && hasValidDateRange && !exceedsCapacity && (
+                <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
+                  <span>{quoteError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQuoteRetryKey((k) => k + 1)}
+                    className="inline-flex shrink-0 items-center gap-1 font-semibold underline hover:no-underline cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Thử lại</span>
+                  </button>
+                </div>
+              )}
+
+              {activeQuote && !quoteLoading && <div className="mt-4 space-y-2.5 rounded-xl border border-[var(--color-border)] bg-white p-4">
+                <p className="font-semibold text-emerald-700">Phòng còn trống · Đã tính giá chi tiết</p>
+                {activeQuote.quotedNights.map((night) => <div key={night.stayDate} className="flex justify-between gap-4 text-sm text-[var(--color-body)]"><span className="tabular-nums">{formatDate(night.stayDate)}</span><span className="font-medium tabular-nums">{formatVnd(night.nightlyPrice)}</span></div>)}
+                <p className="flex justify-between border-t border-[var(--color-border)] pt-3 text-sm font-semibold text-[var(--color-ink)]"><span>Tổng tiền phòng ({nights} đêm)</span><span className="tabular-nums">{formatVnd(activeQuote.roomTotalPrice)}</span></p>
+                <p className="flex justify-between text-xs text-[var(--color-muted)]"><span>Đặt cọc giữ chỗ ({depositPercent}%)</span><span className="font-semibold tabular-nums text-[var(--color-primary)]">{formatVnd(estimatedDeposit)}</span></p>
               </div>}
             </div>
 
             <div className="min-w-0 space-y-4">
-              {quote && user?.role === 'CUSTOMER' && <>
+              {activeQuote && user?.role === 'CUSTOMER' && <>
                 <OptionalNotePicker label="Ghi chú cho homestay (không bắt buộc)" value={bookingNote} onChange={setBookingNote} maxLength={500} placeholder="Nhập ghi chú riêng cho homestay" options={['Tôi dự kiến đến muộn', 'Đoàn có trẻ nhỏ', 'Vui lòng liên hệ để xác nhận giờ đến']} />
                 <BookingServiceSelector homestayId={room.homestay?.id || room.homestayId} rooms={[{ id: room.id, name: room.name }]} checkInDate={checkIn} checkOutDate={checkOut} value={bookingServices} onChange={setBookingServices} />
-                <button type="button" onClick={createBooking} disabled={bookingLoading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-4 font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55">{bookingLoading ? <><LoaderCircle className="h-4 w-4 animate-spin" />Đang tạo booking…</> : 'Đặt phòng'}</button>
+                <button type="button" onClick={createBooking} disabled={bookingLoading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-4 font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer">{bookingLoading ? <><LoaderCircle className="h-4 w-4 animate-spin" />Đang tạo booking…</> : 'Đặt phòng ngay'}</button>
               </>}
-              {quote && !isAuthenticated && <button type="button" onClick={createBooking} className="flex min-h-12 w-full items-center justify-center rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-4 font-semibold text-white hover:bg-[var(--color-primary-hover)]">Đăng nhập để đặt phòng</button>}
-              {quote && isAuthenticated && user?.role !== 'CUSTOMER' && <p className="rounded-lg bg-[var(--color-surface-soft)] p-3 text-sm text-[var(--color-muted)]">Chỉ tài khoản khách hàng mới có thể đặt phòng trực tuyến.</p>}
+              {activeQuote && !isAuthenticated && <button type="button" onClick={createBooking} className="flex min-h-12 w-full items-center justify-center rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-4 font-semibold text-white hover:bg-[var(--color-primary-hover)] cursor-pointer">Đăng nhập để đặt phòng</button>}
+              {activeQuote && isAuthenticated && user?.role !== 'CUSTOMER' && <p className="rounded-lg bg-[var(--color-surface-soft)] p-3 text-sm text-[var(--color-muted)]">Chỉ tài khoản khách hàng mới có thể đặt phòng trực tuyến.</p>}
               {bookingError && (
                 <div role="alert" className="space-y-1.5 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">
                   <p>{bookingError}</p>

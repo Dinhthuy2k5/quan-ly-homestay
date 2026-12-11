@@ -44,7 +44,7 @@ import {
   verifyOnlineDepositApi,
   verifyOnlineDepositByOrderApi,
 } from '../api';
-import { fetchHomestayServices } from '../../homestays/api';
+import { fetchHomestayPolicies, fetchHomestayServices } from '../../homestays/api';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import BankSelect from '../../../components/ui/BankSelect';
 import { fileUrl } from '../../../lib/api/client';
@@ -93,6 +93,7 @@ export default function CustomerBookingDetailPage() {
   const pendingOnlineRedirectRef = useRef(false);
 
   const [booking, setBooking] = useState(null);
+  const [homestayPolicies, setHomestayPolicies] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
@@ -176,6 +177,12 @@ export default function CustomerBookingDetailPage() {
     if (proofPreviewUrl) URL.revokeObjectURL(proofPreviewUrl);
   }, [proofPreviewUrl]);
 
+  const appliedPolicy = booking?.appliedPolicy || {};
+  const adjustMinDaysBefore =
+    homestayPolicies?.bookingPolicy?.adjustMinDaysBefore ??
+    appliedPolicy.adjustMinDaysBefore ??
+    3;
+
   const canAdjust = useMemo(() => {
     if (!booking) return false;
     if (booking.status === 'PENDING_DEPOSIT') {
@@ -187,14 +194,13 @@ export default function CustomerBookingDetailPage() {
       const [year, month, day] = booking.checkInDate.split('-').map(Number);
       const checkInTimestamp = new Date(year, month - 1, day).getTime();
       const diffDays = Math.round((checkInTimestamp - todayTimestamp) / (1000 * 60 * 60 * 24));
-      return diffDays >= 3;
+      return diffDays >= adjustMinDaysBefore;
     }
     return false;
-  }, [booking, nowTimestamp, todayTimestamp]);
+  }, [booking, nowTimestamp, todayTimestamp, adjustMinDaysBefore]);
 
   const canCancel = ['PENDING_DEPOSIT', 'CONFIRMED'].includes(booking?.status);
 
-  const appliedPolicy = booking?.appliedPolicy || {};
   const depositPercent = appliedPolicy.depositPercent ?? 30;
   const holdHours = appliedPolicy.holdHours ?? 24;
   const finalPaymentTiming = formatFinalPaymentTiming(appliedPolicy.finalPaymentTiming);
@@ -211,6 +217,15 @@ export default function CustomerBookingDetailPage() {
       .then((data) => {
         if (!active) return;
         setBooking(data);
+        if (data?.homestayId) {
+          fetchHomestayPolicies(data.homestayId)
+            .then((policyData) => {
+              if (active) setHomestayPolicies(policyData);
+            })
+            .catch(() => {
+              // Giữ giá trị mặc định nếu không tải được policy hiện hành
+            });
+        }
       })
       .catch((err) => {
         if (!active) return;

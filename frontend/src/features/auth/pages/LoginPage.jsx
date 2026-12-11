@@ -18,7 +18,9 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const redirectUrl = searchParams.get('redirect') || location.state?.from || '';
+  const rawRedirect = searchParams.get('redirect') || location.state?.from || '';
+  const redirectUrl = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '';
+  const registerLink = redirectUrl ? `/register?redirect=${encodeURIComponent(redirectUrl)}` : '/register';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -121,7 +123,7 @@ export function LoginPage() {
 
         <div className="mt-6 border-t border-[var(--color-border)] pt-5 text-center text-sm text-[var(--color-body)]">
           Chưa có tài khoản?{' '}
-          <Link to="/register" className="font-semibold text-[var(--color-primary)] hover:underline">
+          <Link to={registerLink} className="font-semibold text-[var(--color-primary)] hover:underline">
             Đăng ký ngay
           </Link>
         </div>

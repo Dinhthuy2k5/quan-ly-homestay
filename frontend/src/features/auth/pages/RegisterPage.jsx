@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Home, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 import Button from '../../../components/ui/Button';
@@ -10,6 +10,10 @@ import { validateEmail, validatePhone } from '../../../lib/validation';
 export function RegisterPage() {
   const { register, login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect') || '';
+  const redirectUrl = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '';
+  const loginLink = redirectUrl ? `/login?redirect=${encodeURIComponent(redirectUrl)}` : '/login';
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -55,9 +59,9 @@ export function RegisterPage() {
         password,
       });
 
-      // Tự động đăng nhập sau khi đăng ký thành công
+      // Tự động đăng nhập sau khi đăng ký thành công và quay lại đúng ngữ cảnh đặt phòng nếu có
       await login({ email: email.trim(), password });
-      navigate('/', { replace: true });
+      navigate(redirectUrl || '/', { replace: true });
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -166,7 +170,7 @@ export function RegisterPage() {
 
         <div className="mt-6 border-t border-[var(--color-border)] pt-5 text-center text-sm text-[var(--color-body)]">
           Đã có tài khoản?{' '}
-          <Link to="/login" className="font-semibold text-[var(--color-primary)] hover:underline">
+          <Link to={loginLink} className="font-semibold text-[var(--color-primary)] hover:underline">
             Đăng nhập
           </Link>
         </div>
