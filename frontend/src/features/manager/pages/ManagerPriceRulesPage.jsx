@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BadgeDollarSign,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -21,6 +20,7 @@ import {
 } from '../../../lib/pricing';
 import PriceRuleChangeRequestModal from '../components/PriceRuleChangeRequestModal';
 import PriceRuleChangeRequestsPanel from '../components/PriceRuleChangeRequestsPanel';
+import { useToast } from '../../../components/ui/toastContext';
 
 function dateRange(rule) {
   if (!rule.startDate && !rule.endDate) return 'Không giới hạn ngày';
@@ -53,14 +53,8 @@ export default function ManagerPriceRulesPage() {
   const [selectedRule, setSelectedRule] = useState(null);
   const [modalSession, setModalSession] = useState(0);
 
-  // Toast thông báo phản hồi
-  const [toast, setToast] = useState({ type: '', message: '' });
-
-  useEffect(() => {
-    if (!toast.message) return;
-    const timer = setTimeout(() => setToast({ type: '', message: '' }), 4500);
-    return () => clearTimeout(timer);
-  }, [toast]);
+  // Toast thông báo phản hồi dùng chung
+  const toast = useToast();
 
   useEffect(() => {
     let active = true;
@@ -129,9 +123,9 @@ export default function ManagerPriceRulesPage() {
     const typeLabel = (
       PRICE_REQUEST_TYPE_META[createdRequest?.requestType]?.label || 'thay đổi'
     ).toLowerCase();
-    setToast({
-      type: 'success',
-      message: `Đã gửi đề xuất ${typeLabel} quy tắc giá thành công! Yêu cầu đang chờ Giám đốc phê duyệt.`,
+    toast.success({
+      title: `Đã gửi đề xuất ${typeLabel} quy tắc giá`,
+      description: 'Yêu cầu đang chờ Giám đốc phê duyệt.',
     });
     setLoading(true);
     setReloadKey((key) => key + 1);
@@ -141,22 +135,6 @@ export default function ManagerPriceRulesPage() {
 
   return (
     <section className="space-y-5">
-      {/* Toast thông báo */}
-      {toast.message && (
-        <div
-          className={`fixed bottom-6 right-6 z-[var(--z-toast)] flex items-center gap-3 rounded-2xl px-5 py-3.5 shadow-[var(--shadow-2)] transition-all ${
-            toast.type === 'success' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-          }`}
-        >
-          {toast.type === 'success' ? (
-            <CheckCircle2 className="h-5 w-5 shrink-0" />
-          ) : (
-            <AlertCircle className="h-5 w-5 shrink-0" />
-          )}
-          <span className="text-sm font-medium">{toast.message}</span>
-        </div>
-      )}
-
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="flex items-center gap-2 text-sm font-semibold text-[var(--color-primary)]">

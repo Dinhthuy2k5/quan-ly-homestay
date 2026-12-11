@@ -4,7 +4,6 @@ import {
   AlertCircle,
   BedDouble,
   Building2,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -27,6 +26,7 @@ import HomestayFormModal from '../components/HomestayFormModal';
 import HomestayManagerModal from '../components/HomestayManagerModal';
 import HomestayStatusModal from '../components/HomestayStatusModal';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { useToast } from '../../../components/ui/toastContext';
 import { getErrorMessage } from '../../../lib/errors';
 
 const CARD_CLASS =
@@ -70,17 +70,10 @@ export function DirectorHomestaysPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   // Thông báo & hộp thoại
-  const [successMessage, setSuccessMessage] = useState('');
+  const toast = useToast();
   const [formModal, setFormModal] = useState({ open: false, mode: 'create', homestay: null });
   const [managerModal, setManagerModal] = useState({ open: false, homestay: null });
   const [statusModal, setStatusModal] = useState({ open: false, homestay: null });
-
-  // Tự ẩn thông báo thành công sau 4.5 giây
-  useEffect(() => {
-    if (!successMessage) return undefined;
-    const timer = window.setTimeout(() => setSuccessMessage(''), 4500);
-    return () => window.clearTimeout(timer);
-  }, [successMessage]);
 
   // 1. Tải thống kê số cơ sở ACTIVE / INACTIVE toàn công ty
   useEffect(() => {
@@ -175,15 +168,17 @@ export function DirectorHomestaysPage() {
     setFormModal({ open: false, mode: 'create', homestay: null });
     if (mode === 'create') {
       setPage(0);
-      if (saved?.manager?.fullName) {
-        setSuccessMessage(
-          `Đã tạo cơ sở homestay "${saved?.name || ''}" và phân công quản lý ${saved.manager.fullName} thành công.`
-        );
-      } else {
-        setSuccessMessage(`Đã tạo cơ sở homestay "${saved?.name || ''}" thành công.`);
-      }
+      toast.success({
+        title: 'Đã tạo cơ sở homestay mới',
+        description: saved?.manager?.fullName
+          ? `"${saved?.name || ''}" đã được tạo và phân công cho quản lý ${saved.manager.fullName}.`
+          : `Đã tạo cơ sở homestay "${saved?.name || ''}".`,
+      });
     } else {
-      setSuccessMessage(`Đã cập nhật thông tin cơ sở "${saved?.name || ''}".`);
+      toast.success({
+        title: 'Cập nhật cơ sở thành công',
+        description: `Đã lưu thông tin cơ sở "${saved?.name || ''}".`,
+      });
     }
     setReloadKey((v) => v + 1);
   };
@@ -191,22 +186,30 @@ export function DirectorHomestaysPage() {
   const handleStatusUpdated = (updated) => {
     setStatusModal({ open: false, homestay: null });
     const label = updated?.status === 'ACTIVE' ? 'kích hoạt lại' : 'tạm ngừng hoạt động';
-    setSuccessMessage(`Đã ${label} cơ sở "${updated?.name || ''}".`);
+    toast.success({
+      title: updated?.status === 'ACTIVE' ? 'Đã kích hoạt cơ sở' : 'Đã tạm ngừng cơ sở',
+      description: `Đã ${label} cơ sở "${updated?.name || ''}".`,
+    });
     setReloadKey((v) => v + 1);
   };
 
   const handleManagerUpdated = (result, action, homestay) => {
     setManagerModal({ open: false, homestay: null });
     if (action === 'unassign') {
-      setSuccessMessage(`Đã gỡ quản lý khỏi cơ sở "${homestay?.name || ''}".`);
+      toast.info({
+        title: 'Đã gỡ quản lý cơ sở',
+        description: `Đã gỡ quản lý khỏi cơ sở "${homestay?.name || ''}".`,
+      });
     } else if (action === 'replace') {
-      setSuccessMessage(
-        `Đã đổi quản lý cơ sở "${homestay?.name || ''}" sang ${result?.manager?.fullName || 'quản lý mới'}.`
-      );
+      toast.success({
+        title: 'Đã đổi quản lý cơ sở',
+        description: `Cơ sở "${homestay?.name || ''}" đã chuyển sang ${result?.manager?.fullName || 'quản lý mới'}.`,
+      });
     } else {
-      setSuccessMessage(
-        `Đã phân công ${result?.manager?.fullName || 'quản lý mới'} phụ trách cơ sở "${homestay?.name || ''}".`
-      );
+      toast.success({
+        title: 'Đã phân công quản lý',
+        description: `Đã phân công ${result?.manager?.fullName || 'quản lý mới'} phụ trách "${homestay?.name || ''}".`,
+      });
     }
     setReloadKey((v) => v + 1);
   };
@@ -249,17 +252,6 @@ export function DirectorHomestaysPage() {
           </button>
         </div>
       </header>
-
-      {/* ── Thông báo kết quả ── */}
-      {successMessage && (
-        <div
-          role="status"
-          className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-          <span>{successMessage}</span>
-        </div>
-      )}
 
       {error && (
         <div

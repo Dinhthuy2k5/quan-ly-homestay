@@ -8,7 +8,6 @@ import {
   Edit,
   PowerOff,
   AlertCircle,
-  CheckCircle2,
   X,
   ChevronLeft,
   ChevronRight,
@@ -26,6 +25,7 @@ import {
 } from '../api';
 import { AmenityBadge } from '../components/AmenityIcon';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { useToast } from '../../../components/ui/toastContext';
 import { formatVnd } from '../../../lib/format';
 import { fileUrl } from '../../../lib/api/client';
 
@@ -70,7 +70,7 @@ export function ManagerRoomsPage() {
   const [activeKeyword, setActiveKeyword] = useState('');
 
   // Alerts
-  const [successToast, setSuccessToast] = useState('');
+  const toast = useToast();
   const [errorToast, setErrorToast] = useState('');
 
   // Modals state
@@ -148,8 +148,7 @@ export function ManagerRoomsPage() {
   }, [filterStatus, filterRoomType, activeKeyword, currentPage, reloadTrigger]);
 
   const showSuccess = (msg) => {
-    setSuccessToast(msg);
-    setTimeout(() => setSuccessToast(''), 4000);
+    toast.success({ title: msg });
   };
 
   const handleSearchSubmit = (e) => {
@@ -224,7 +223,10 @@ export function ManagerRoomsPage() {
       });
       setEditModalOpen(true);
     } catch (err) {
-      setErrorToast(err.response?.data?.error?.message || 'Không thể lấy thông tin phòng để sửa.');
+      toast.error({
+        title: 'Không thể lấy thông tin phòng',
+        description: err.response?.data?.error?.message || 'Vui lòng thử lại sau.',
+      });
     }
   };
 
@@ -286,14 +288,6 @@ export function ManagerRoomsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Toast thông báo */}
-      {successToast && (
-        <div className="fixed bottom-6 right-6 z-[var(--z-toast)] flex items-center gap-2.5 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-semibold text-white shadow-[var(--shadow-2)] transition-all">
-          <CheckCircle2 className="h-5 w-5 shrink-0" />
-          <span>{successToast}</span>
-        </div>
-      )}
-
       {errorToast && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 flex items-center gap-3">
           <AlertCircle className="h-5 w-5 shrink-0 text-rose-600" />

@@ -10,7 +10,7 @@ import {
   FileCheck2,
   Hourglass,
 } from 'lucide-react';
-import { formatDateTime } from '../../../lib/format';
+import { formatDateTime, formatVnd } from '../../../lib/format';
 
 const STEPS = [
   { key: 'CREATED', label: 'Tạo đơn', icon: FileCheck2 },
@@ -67,44 +67,127 @@ function getStepperMeta(status) {
   }
 }
 
+function buildTerminalSummary(booking) {
+  const payments = Array.isArray(booking.payments) ? booking.payments : [];
+  const hasConfirmedDeposit = payments.some(
+    (p) => p.paymentType === 'DEPOSIT' && p.status === 'CONFIRMED'
+  );
+  const refundPayments = payments.filter((p) => p.paymentType === 'REFUND');
+  const confirmedRefund = refundPayments
+    .filter((p) => p.status === 'CONFIRMED')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const pendingRefund = refundPayments
+    .filter((p) => p.status === 'PENDING')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+  if (booking.status === 'EXPIRED') {
+    const steps = [
+      { key: 'CREATED', label: 'Tạo đơn', state: 'done', icon: FileCheck2 },
+      { key: 'DEPOSIT', label: 'Đặt cọc', state: 'skipped', icon: CreditCard },
+      { key: 'EXPIRED', label: 'Hết hạn giữ phòng', state: 'muted', icon: Clock },
+    ];
+    let hintText = 'Đơn đã quá thời hạn đặt cọc giữ phòng. Bạn có thể tạo đơn đặt phòng mới nếu vẫn có nhu cầu.';
+    if (pendingRefund > 0) {
+      hintText = `Đơn hết hạn giữ chỗ. Đang có khoản hoàn ${formatVnd(pendingRefund)} chờ homestay xử lý.`;
+    } else if (confirmedRefund > 0) {
+      hintText = `Đơn hết hạn giữ chỗ. Homestay đã hoàn lại ${formatVnd(confirmedRefund)}.`;
+    } else if (booking.holdExpiresAt) {
+      hintText = `Hết hạn đặt cọc lúc ${formatDateTime(booking.holdExpiresAt)}. Phòng đã được mở lại cho các lượt đặt khác.`;
+    }
+    return { steps, hintLabel: 'Hết hạn', hintText };
+  }
+
+  // CANCELLED
+  const steps = [
+    { key: 'CREATED', label: 'Tạo đơn', state: 'done', icon: FileCheck2 },
+    ...(hasConfirmedDeposit
+      ? [{ key: 'DEPOSIT', label: 'Đã đặt cọc', state: 'done', icon: CreditCard }]
+      : []),
+    { key: 'CANCELLED', label: 'Đã hủy', state: 'cancelled', icon: Ban },
+  ];
+
+  let hintText = 'Đơn không phát sinh khoản hoàn cọc.';
+  if (confirmedRefund > 0 && pendingRefund === 0) {
+    hintText = `Homestay đã hoàn lại ${formatVnd(confirmedRefund)} tiền cọc. Bạn có thể xem biên nhận ở mục Lịch sử thanh toán.`;
+  } else if (pendingRefund > 0) {
+    hintText = `Đang chờ homestay xử lý hoàn cọc ${formatVnd(pendingRefund)} theo chính sách áp dụng.`;
+  } else if (hasConfirmedDeposit) {
+    hintText = 'Theo chính sách hoàn hủy tại thời điểm hủy, đơn này không có khoản hoàn cọc.';
+  } else {
+    hintText = 'Đơn được hủy trước khi thanh toán đặt cọc.';
+  }
+
+  return { steps, hintLabel: 'Đã hủy', hintText };
+}
+
 /**
- * Thanh tiến trình vòng đời đơn đặt phòng giúp khách hàng nhận biết trạng thái hiện tại và bước tiếp theo trong 2 giây.
+ * Thanh tiến trình vòng đời đơn đặt phòng giúp khách hàng nhận biết trạng thái hiện tại gọn gàng, đồng bộ.
  */
 export default function BookingStatusStepper({ booking }) {
   if (!booking?.status) return null;
 
   if (booking.status === 'CANCELLED' || booking.status === 'EXPIRED') {
-    const isCancelled = booking.status === 'CANCELLED';
+    const { steps, hintLabel, hintText } = buildTerminalSummary(booking);
     return (
       <section
-        aria-label="Trạng thái đơn đặt phòng"
-        className={`flex items-start gap-3 rounded-2xl border p-4 sm:p-5 ${
-          isCancelled
-            ? 'border-rose-200 bg-rose-50/70 text-rose-950'
-            : 'border-zinc-200 bg-zinc-50 text-zinc-800'
-        }`}
+        aria-label="Tiến trình đơn đặt phòng"
+        className="rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[var(--shadow-1)] sm:p-5"
       >
-        <span
-          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${
-            isCancelled ? 'bg-rose-100 text-rose-700' : 'bg-zinc-200 text-zinc-700'
+        <ol
+          className={`grid gap-2 ${
+            steps.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
           }`}
         >
-          {isCancelled ? <Ban className="h-5 w-5" /> : <Clock className="h-5 w-5" />}
-        </span>
-        <div className="min-w-0 text-sm">
-          <p className="font-bold">
-            {isCancelled ? 'Đơn đặt phòng đã bị hủy' : 'Đơn đặt phòng đã hết hạn giữ chỗ'}
-          </p>
-          <p className="mt-0.5 text-xs sm:text-sm opacity-90">
-            {isCancelled
-              ? booking.cancelReason
-                ? `Lý do hủy: ${booking.cancelReason}`
-                : 'Đơn này đã được hủy. Nếu có khoản hoàn cọc hợp lệ, bạn có thể theo dõi ở mục Lịch sử thanh toán bên dưới.'
-              : booking.holdExpiresAt
-                ? `Hết hạn đặt cọc lúc ${formatDateTime(booking.holdExpiresAt)}. Phòng đã được mở lại; bạn có thể đặt đơn mới nếu vẫn có nhu cầu.`
-                : 'Đơn đã quá thời hạn đặt cọc giữ phòng. Bạn có thể tạo đơn đặt phòng mới bất cứ lúc nào.'}
-          </p>
-        </div>
+          {steps.map((step, index) => {
+            const Icon = step.icon;
+            const isDone = step.state === 'done';
+            const isCancelled = step.state === 'cancelled';
+
+            return (
+              <li key={step.key} className="relative flex flex-col items-center text-center">
+                {index > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute left-[-50%] top-4.5 h-0.5 w-full -translate-y-1/2 ${
+                      isCancelled ? 'bg-rose-200' : isDone ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-border)]'
+                    }`}
+                  />
+                )}
+                <span
+                  className={`relative z-10 grid h-9 w-9 place-items-center rounded-full border-2 ${
+                    isDone
+                      ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-white'
+                      : isCancelled
+                        ? 'border-rose-500 bg-rose-50 text-rose-600'
+                        : 'border-[var(--color-border-strong)] bg-[var(--color-surface-soft)] text-[var(--color-muted)]'
+                  }`}
+                >
+                  {isDone ? (
+                    <Check className="h-4 w-4 stroke-[2.75]" aria-hidden="true" />
+                  ) : (
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </span>
+                <span
+                  className={`mt-2 text-[11px] leading-tight sm:text-xs ${
+                    isCancelled
+                      ? 'font-bold text-rose-700'
+                      : isDone
+                        ? 'font-bold text-[var(--color-ink)]'
+                        : 'font-medium text-[var(--color-muted)]'
+                  }`}
+                >
+                  {step.label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+
+        <p className="mt-4 rounded-xl bg-[var(--color-surface-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--color-body)]">
+          <strong className="text-[var(--color-ink)]">{hintLabel}: </strong>
+          {hintText}
+        </p>
       </section>
     );
   }

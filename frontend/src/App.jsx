@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link, useLocation, useParams } from 'react-router-dom';
 import ScrollToTop from './components/common/ScrollToTop';
+import { ToastProvider } from './components/ui/ToastProvider';
 import { AuthProvider } from './features/auth/context/AuthContext';
 import PublicLayout from './layouts/PublicLayout';
 import HomePage from './features/homestays/pages/HomePage';
@@ -65,7 +66,8 @@ export function App() {
   return (
     <BrowserRouter>
       <ScrollToTop />
-      <AuthProvider>
+      <ToastProvider>
+        <AuthProvider>
         <Routes>
           <Route element={<PublicLayout />}>
             {/* Trang chủ & Danh sách homestay */}
@@ -209,7 +211,8 @@ export function App() {
             />
           </Route>
         </Routes>
-      </AuthProvider>
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

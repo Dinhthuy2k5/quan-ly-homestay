@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { getManagerBookingsApi } from '../api';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { useToast } from '../../../components/ui/toastContext';
 import { formatDate, formatDateTime, formatVnd, nightsBetween } from '../../../lib/format';
 import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 
@@ -391,11 +392,10 @@ export default function ManagerBookingsPage() {
   const [showDateFilter, setShowDateFilter] = useState(() => Boolean(currentFromDate || currentToDate));
   const [openMenuBookingId, setOpenMenuBookingId] = useState(null);
 
+  const toast = useToast();
+  const shownCreatedBookingRef = useRef('');
   const [reloadKey, setReloadKey] = useState(0);
   const [copiedCode, setCopiedCode] = useState(null);
-  const [createdBookingToast, setCreatedBookingToast] = useState(
-    () => location.state?.createdBooking || null
-  );
 
   // Dữ liệu gắn với queryKey để suy ra trạng thái loading mà không cần gọi setState đồng bộ trong useEffect
   const queryKey = `${currentStatus}|${currentPage}|${currentKeyword}|${currentFromDate}|${currentToDate}|${currentSort}|${reloadKey}`;
@@ -411,12 +411,30 @@ export default function ManagerBookingsPage() {
   const meta = fetchState.meta;
   const error = loading ? '' : fetchState.error;
 
-  // Xóa location.state sau khi đã đọc toast tạo booking thành công
+  // Hiển thị Floating Toast tạo booking hộ thành công rồi xóa location.state
   useEffect(() => {
-    if (location.state?.createdBooking) {
+    const created = location.state?.createdBooking;
+    if (created && shownCreatedBookingRef.current !== created.code) {
+      shownCreatedBookingRef.current = created.code || 'created';
+      const parts = [
+        `Mã đơn #${created.code}`,
+        `Tiền phòng ${formatVnd(created.roomTotalPrice)}`,
+        `Cọc ${formatVnd(created.depositAmount)}`,
+      ];
+      if (created.holdExpiresAt) {
+        parts.push(`Hạn cọc ${formatDateTime(created.holdExpiresAt)}`);
+      }
+      toast.success({
+        title: 'Tạo đơn đặt phòng hộ thành công',
+        description: parts.join(' · '),
+        duration: 6000,
+        action: created.id
+          ? { label: 'Mở chi tiết đơn', onClick: () => navigate(`/manager/bookings/${created.id}`) }
+          : undefined,
+      });
       window.history.replaceState({}, document.title);
     }
-  }, [location.state]);
+  }, [location.state, toast, navigate]);
 
   // Đồng bộ input nếu URL thay đổi từ bên ngoài (Back/Forward hoặc click link từ Dashboard)
   const prevUrlFilterRef = useRef({ currentKeyword, currentFromDate, currentToDate });
@@ -573,36 +591,6 @@ export default function ManagerBookingsPage() {
           </button>
         </div>
       </div>
-
-      {/* Success notification banner (after creating booking for guest) */}
-      {createdBookingToast && (
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-xs">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 font-semibold">
-              <Check className="h-4 w-4 text-emerald-600" />
-              <span>Tạo đơn đặt phòng thành công!</span>
-            </div>
-            <p className="text-xs text-emerald-800">
-              Mã đơn: <strong className="font-mono font-bold text-emerald-950">{createdBookingToast.code}</strong> · Tiền phòng:{' '}
-              <strong>{formatVnd(createdBookingToast.roomTotalPrice)}</strong> · Tiền cọc yêu cầu:{' '}
-              <strong>{formatVnd(createdBookingToast.depositAmount)}</strong>
-            </p>
-            {createdBookingToast.holdExpiresAt && (
-              <p className="text-xs text-emerald-700">
-                Hạn thanh toán cọc giữ phòng: <span className="font-medium">{formatDateTime(createdBookingToast.holdExpiresAt)}</span>
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setCreatedBookingToast(null)}
-            className="rounded-lg p-1 text-emerald-700 transition-colors hover:bg-emerald-100 cursor-pointer"
-            title="Đóng thông báo"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* Status tabs (5 primary 1-click tabs + compact Closed statuses select) */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--color-border)] pb-1 no-scrollbar">

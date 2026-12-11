@@ -33,6 +33,7 @@ import StatusBadge from '../../../components/ui/StatusBadge';
 import BankSelect from '../../../components/ui/BankSelect';
 import { fileUrl } from '../../../lib/api/client';
 import { formatDate, formatDateTime, formatVnd, nightsBetween } from '../../../lib/format';
+import { useToast } from '../../../components/ui/toastContext';
 import { getErrorMessage } from '../../../lib/errors';
 import { validateBankAccountNumber, validateBankAccountHolder, normalizeBankAccountHolder } from '../../../lib/validation';
 import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
@@ -122,6 +123,8 @@ export default function ManagerBookingDetailPage() {
   const { bookingId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const toast = useToast();
+  const shownAdjustToastRef = React.useRef('');
 
   const [booking, setBooking] = useState(null);
   const [balance, setBalance] = useState(null);
@@ -130,14 +133,24 @@ export default function ManagerBookingDetailPage() {
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
-  const [adjustSuccessToast, setAdjustSuccessToast] = useState(() => location.state?.adjustSuccessToast || '');
+
+  const setAdjustSuccessToast = React.useCallback(
+    (message) => {
+      if (message) {
+        toast.success({ title: message });
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
-    if (location.state?.adjustSuccessToast) {
-      setAdjustSuccessToast(location.state.adjustSuccessToast);
+    const msg = location.state?.adjustSuccessToast;
+    if (msg && shownAdjustToastRef.current !== msg) {
+      shownAdjustToastRef.current = msg;
+      toast.success({ title: msg, duration: 5000 });
       window.history.replaceState({}, document.title);
     }
-  }, [location.state?.adjustSuccessToast]);
+  }, [location.state?.adjustSuccessToast, toast]);
   const [reviewingDeposit, setReviewingDeposit] = useState(null);
   const [depositProofUrl, setDepositProofUrl] = useState('');
   const [depositReviewReason, setDepositReviewReason] = useState('');
@@ -883,23 +896,6 @@ export default function ManagerBookingDetailPage() {
           </button>
         </div>
       </div>
-
-      {/* Success Toast */}
-      {adjustSuccessToast && (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-xs">
-          <div className="flex items-center gap-2.5 font-medium">
-            <Check className="h-5 w-5 text-emerald-600 shrink-0" />
-            <span>{adjustSuccessToast}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setAdjustSuccessToast('')}
-            className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 transition-colors"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       {/* Main Booking Header Card */}
       <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-7 shadow-xs space-y-5">

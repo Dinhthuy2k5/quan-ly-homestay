@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Building2,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -24,6 +23,7 @@ import AdminEditUserModal from '../components/AdminEditUserModal';
 import AdminResetPasswordModal from '../components/AdminResetPasswordModal';
 import AdminUserStatusModal from '../components/AdminUserStatusModal';
 import { useAuth } from '../../auth/context/useAuth';
+import { useToast } from '../../../components/ui/toastContext';
 import { getErrorMessage } from '../../../lib/errors';
 
 const CARD_CLASS =
@@ -341,19 +341,13 @@ export function AdminUsersPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   // Thông báo, menu dòng (tách key desktop/mobile để 2 instance không đóng chéo nhau) & hộp thoại
-  const [successMessage, setSuccessMessage] = useState('');
+  const toast = useToast();
   const [openMenuKey, setOpenMenuKey] = useState(null);
   const closeActionMenu = useCallback(() => setOpenMenuKey(null), []);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [statusTargetUser, setStatusTargetUser] = useState(null);
   const [resetPasswordUser, setResetPasswordUser] = useState(null);
-
-  useEffect(() => {
-    if (!successMessage) return undefined;
-    const timer = window.setTimeout(() => setSuccessMessage(''), 4500);
-    return () => window.clearTimeout(timer);
-  }, [successMessage]);
 
   // 1. Tải thống kê nhanh toàn hệ thống
   useEffect(() => {
@@ -458,34 +452,38 @@ export function AdminUsersPage() {
     setCreateModalOpen(false);
     setPage(0);
     const roleLabel = ROLE_META[created?.role]?.label || created?.role || 'nội bộ';
-    setSuccessMessage(
-      `Đã tạo tài khoản ${roleLabel} "${created?.fullName || created?.email || ''}" thành công.`
-    );
+    toast.success({
+      title: 'Tạo tài khoản thành công',
+      description: `Đã tạo tài khoản ${roleLabel} "${created?.fullName || created?.email || ''}".`,
+    });
     setReloadKey((v) => v + 1);
   };
 
   const handleUserUpdated = (updated) => {
     setEditingUser(null);
-    setSuccessMessage(
-      `Đã cập nhật thông tin tài khoản "${updated?.fullName || updated?.email || ''}" thành công.`
-    );
+    toast.success({
+      title: 'Cập nhật tài khoản thành công',
+      description: `Đã lưu thông tin tài khoản "${updated?.fullName || updated?.email || ''}".`,
+    });
     setReloadKey((v) => v + 1);
   };
 
   const handleUserStatusUpdated = (updated, nextStatus) => {
     setStatusTargetUser(null);
     const actionLabel = nextStatus === 'LOCKED' ? 'khóa' : 'mở khóa';
-    setSuccessMessage(
-      `Đã ${actionLabel} tài khoản "${updated?.fullName || updated?.email || ''}" thành công.`
-    );
+    toast.success({
+      title: nextStatus === 'LOCKED' ? 'Đã khóa tài khoản' : 'Đã mở khóa tài khoản',
+      description: `Đã ${actionLabel} tài khoản "${updated?.fullName || updated?.email || ''}".`,
+    });
     setReloadKey((v) => v + 1);
   };
 
   const handleUserPasswordReset = (_result, targetUser) => {
     setResetPasswordUser(null);
-    setSuccessMessage(
-      `Đã đặt lại mật khẩu và thu hồi phiên đăng nhập cũ của tài khoản "${targetUser?.fullName || targetUser?.email || ''}".`
-    );
+    toast.success({
+      title: 'Đặt lại mật khẩu thành công',
+      description: `Đã đặt lại mật khẩu và thu hồi phiên đăng nhập cũ của "${targetUser?.fullName || targetUser?.email || ''}".`,
+    });
     setReloadKey((v) => v + 1);
   };
 
@@ -522,16 +520,6 @@ export function AdminUsersPage() {
           </button>
         </div>
       </header>
-
-      {successMessage && (
-        <div
-          role="status"
-          className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-          <span>{successMessage}</span>
-        </div>
-      )}
 
       {error && (
         <div

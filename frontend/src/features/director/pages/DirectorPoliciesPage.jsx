@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { getDirectorPoliciesApi } from '../api';
 import { PolicyEditModal } from '../components/PolicyEditModal';
+import { useToast } from '../../../components/ui/toastContext';
 import { getErrorMessage } from '../../../lib/errors';
 import { formatDateTime } from '../../../lib/format';
 
@@ -1070,14 +1071,7 @@ export function DirectorPoliciesPage() {
   const [showTechnical, setShowTechnical] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [editTarget, setEditTarget] = useState(null);
-  const [saveFeedback, setSaveFeedback] = useState('');
-
-  // Tự ẩn banner thông báo lưu thành công sau 5.5 giây
-  useEffect(() => {
-    if (!saveFeedback) return undefined;
-    const timer = window.setTimeout(() => setSaveFeedback(''), 5500);
-    return () => window.clearTimeout(timer);
-  }, [saveFeedback]);
+  const toast = useToast();
 
   // 1. Nạp toàn bộ chính sách phục vụ 4 thẻ tóm tắt điều hành đầu trang
   useEffect(() => {
@@ -1147,7 +1141,10 @@ export function DirectorPoliciesPage() {
 
   const handlePolicySaved = (message) => {
     setEditTarget(null);
-    setSaveFeedback(message || 'Đã cập nhật chính sách toàn công ty.');
+    toast.success({
+      title: 'Cập nhật chính sách thành công',
+      description: message || 'Đã cập nhật chính sách toàn công ty.',
+    });
     setReloadKey((v) => v + 1);
   };
 
@@ -1315,28 +1312,6 @@ export function DirectorPoliciesPage() {
           </span>
         </div>
       </section>
-
-      {/* ── Banner lưu chính sách thành công ── */}
-      {saveFeedback && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
-        >
-          <span className="flex items-center gap-2 font-medium">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-            <span>{saveFeedback}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setSaveFeedback('')}
-            aria-label="Đóng thông báo"
-            className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      )}
 
       {/* ── Banner lỗi API ── */}
       {error && (

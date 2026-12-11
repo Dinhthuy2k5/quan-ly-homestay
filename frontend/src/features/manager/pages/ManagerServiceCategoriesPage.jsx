@@ -2,13 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  CheckCircle2,
   Pencil,
   Plus,
   Tag,
   Tags,
   Trash2,
-  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -18,6 +16,7 @@ import {
   updateManagerServiceCategoryApi,
 } from '../api';
 import { getErrorMessage } from '../../../lib/errors';
+import { useToast } from '../../../components/ui/toastContext';
 
 // ─── Inline validation ───────────────────────────────────────────────────────
 function validateName(name) {
@@ -167,8 +166,8 @@ export default function ManagerServiceCategoriesPage() {
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
-  // Success toast
-  const [toast, setToast] = useState('');
+  // Toast dùng chung
+  const toast = useToast();
 
   // Load categories
   const loadCategories = async () => {
@@ -188,27 +187,19 @@ export default function ManagerServiceCategoriesPage() {
     loadCategories();
   }, []);
 
-  // Toast tự ẩn sau 3.5s
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(''), 3500);
-    return () => clearTimeout(t);
-  }, [toast]);
-
   // ── Handlers ────────────────────────────────────────────────────────────────
 
   const handleCreateSave = async (name) => {
     await createManagerServiceCategoryApi(name);
     setAddingNew(false);
-    setToast(`Đã tạo danh mục "${name}"`);
+    toast.success({ title: `Đã tạo danh mục "${name}"` });
     await loadCategories();
   };
 
   const handleUpdateSave = async (name) => {
     await updateManagerServiceCategoryApi(editingId, name);
-    const oldCat = categories.find((c) => c.id === editingId);
     setEditingId(null);
-    setToast(`Đã đổi tên danh mục thành "${name}"`);
+    toast.success({ title: `Đã đổi tên danh mục thành "${name}"` });
     await loadCategories();
   };
 
@@ -221,7 +212,7 @@ export default function ManagerServiceCategoriesPage() {
       const name = deletingCategory.name;
       setDeletingCategory(null);
       setDeleteSubmitting(false);
-      setToast(`Đã xóa danh mục "${name}"`);
+      toast.info({ title: `Đã xóa danh mục "${name}"` });
       await loadCategories();
     } catch (err) {
       setDeleteError(getErrorMessage(err));
@@ -274,23 +265,6 @@ export default function ManagerServiceCategoriesPage() {
           </button>
         </div>
       </div>
-
-      {/* Toast */}
-      {toast && (
-        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 shadow-sm animate-in fade-in duration-200">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>{toast}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setToast('')}
-            className="ml-3 text-emerald-600 hover:text-emerald-900"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* KPI strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

@@ -7,7 +7,6 @@ import {
   Building,
   Calendar,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -53,6 +52,7 @@ import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 import { getErrorMessage } from '../../../lib/errors';
 import { validateBankAccountNumber, validateBankAccountHolder, normalizeBankAccountHolder } from '../../../lib/validation';
 import OptionalNotePicker from '../../../components/ui/OptionalNotePicker';
+import { useToast } from '../../../components/ui/toastContext';
 import BookingStatusStepper from '../components/BookingStatusStepper';
 import HoldCountdown from '../components/HoldCountdown';
 import VietQrCard from '../components/VietQrCard';
@@ -92,8 +92,10 @@ export default function CustomerBookingDetailPage() {
   const { bookingId } = useParams();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
   const autoVerifiedPaymentRef = useRef('');
   const pendingOnlineRedirectRef = useRef(false);
+  const shownAdjustToastRef = useRef('');
 
   const [booking, setBooking] = useState(null);
   const [homestayPolicies, setHomestayPolicies] = useState(null);
@@ -101,21 +103,25 @@ export default function CustomerBookingDetailPage() {
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
-  const [adjustSuccessMsg, setAdjustSuccessMsg] = useState(() => location.state?.adjustSuccessToast || '');
   // State cho luồng đặt cọc trực tuyến qua cổng VNPay Sandbox (API-PAY-05 & API-PAY-06)
   const [depositTab, setDepositTab] = useState('ONLINE');
   const [onlineSubmitting, setOnlineSubmitting] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [verifyingKey, setVerifyingKey] = useState(null);
   const [verifyingProviderLabel, setVerifyingProviderLabel] = useState('VNPay');
-  const [onlineVerifyBanner, setOnlineVerifyBanner] = useState(null);
 
   useEffect(() => {
-    if (location.state?.adjustSuccessToast) {
-      setAdjustSuccessMsg(location.state.adjustSuccessToast);
+    const msg = location.state?.adjustSuccessToast;
+    if (msg && shownAdjustToastRef.current !== msg) {
+      shownAdjustToastRef.current = msg;
+      toast.success({
+        title: 'Điều chỉnh đặt phòng thành công',
+        description: msg,
+        duration: 5000,
+      });
       window.history.replaceState({}, document.title);
     }
-  }, [location.state?.adjustSuccessToast]);
+  }, [location.state?.adjustSuccessToast, toast]);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelBankName, setCancelBankName] = useState('');
@@ -123,13 +129,11 @@ export default function CustomerBookingDetailPage() {
   const [cancelBankAccountHolder, setCancelBankAccountHolder] = useState('');
   const [cancelError, setCancelError] = useState('');
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
-  const [cancelResult, setCancelResult] = useState(null);
   const [depositAmountInput, setDepositAmountInput] = useState('');
   const [referenceCodeInput, setReferenceCodeInput] = useState('');
   const [proofFile, setProofFile] = useState(null);
   const [proofError, setProofError] = useState('');
   const [proofSubmitting, setProofSubmitting] = useState(false);
-  const [proofSuccess, setProofSuccess] = useState('');
   const [previewProofPayment, setPreviewProofPayment] = useState(null);
   const [previewProofUrl, setPreviewProofUrl] = useState('');
   const [previewProofError, setPreviewProofError] = useState('');
@@ -159,7 +163,6 @@ export default function CustomerBookingDetailPage() {
   const [serviceNoteInput, setServiceNoteInput] = useState('');
   const [serviceSubmitError, setServiceSubmitError] = useState('');
   const [serviceSubmitting, setServiceSubmitting] = useState(false);
-  const [serviceSuccess, setServiceSuccess] = useState('');
   const [cancelServiceTarget, setCancelServiceTarget] = useState(null);
   const [cancellingService, setCancellingService] = useState(false);
   const [cancelServiceError, setCancelServiceError] = useState('');
@@ -317,35 +320,42 @@ export default function CustomerBookingDetailPage() {
     setRefreshKey((k) => k + 1);
   };
 
-  // Ánh xạ kết quả API-PAY-06 sang banner thông báo trực quan theo đúng tên cổng thanh toán
-  const applyVerifyResultBanner = useCallback((result, fallbackProviderLabel) => {
-    const providerLabel = result?.method ? formatPaymentMethodLabel(result.method) : fallbackProviderLabel;
-    if (result?.paymentStatus === 'CONFIRMED') {
-      setOnlineVerifyBanner({
-        tone: result.latePaymentRefundCreated ? 'pending' : 'success',
-        title: result.latePaymentRefundCreated
-          ? `Đã ghi nhận thanh toán ${providerLabel} (đơn đã hết hạn trước đó)`
-          : `Đặt cọc ${providerLabel} thành công!`,
-        message: result.gatewayMessage || 'Đơn đặt phòng của bạn đã được xác nhận tự động.',
-      });
-    } else if (result?.paymentStatus === 'PENDING') {
-      setOnlineVerifyBanner({
-        tone: 'pending',
-        title: `Giao dịch ${providerLabel} đang chờ hoàn tất`,
-        message:
-          result.gatewayMessage ||
-          `Bạn chưa hoàn tất thanh toán trên cổng ${providerLabel}. Bạn có thể kiểm tra lại hoặc tạo phiên thanh toán mới.`,
-      });
-    } else {
-      setOnlineVerifyBanner({
-        tone: 'error',
-        title: `Giao dịch ${providerLabel} chưa thành công`,
-        message:
-          result?.gatewayMessage ||
-          `Giao dịch đã bị hủy hoặc thất bại trên cổng ${providerLabel}. Bạn có thể thử thanh toán lại.`,
-      });
-    }
-  }, []);
+  // Ánh xạ kết quả API-PAY-06 sang Floating Toast tự ẩn
+  const applyVerifyResultBanner = useCallback(
+    (result, fallbackProviderLabel) => {
+      const providerLabel = result?.method ? formatPaymentMethodLabel(result.method) : fallbackProviderLabel;
+      if (result?.paymentStatus === 'CONFIRMED') {
+        if (result.latePaymentRefundCreated) {
+          toast.warning({
+            title: `Đã ghi nhận thanh toán ${providerLabel}`,
+            description:
+              result.gatewayMessage ||
+              'Đơn đã hết hạn trước đó; hệ thống đã ghi nhận yêu cầu hoàn tiền cho bạn.',
+          });
+        } else {
+          toast.success({
+            title: `Đặt cọc ${providerLabel} thành công!`,
+            description: result.gatewayMessage || 'Đơn đặt phòng của bạn đã được xác nhận tự động.',
+          });
+        }
+      } else if (result?.paymentStatus === 'PENDING') {
+        toast.warning({
+          title: `Giao dịch ${providerLabel} đang chờ hoàn tất`,
+          description:
+            result.gatewayMessage ||
+            `Bạn chưa hoàn tất thanh toán trên cổng ${providerLabel}. Bạn có thể kiểm tra lại hoặc tạo phiên thanh toán mới.`,
+        });
+      } else {
+        toast.error({
+          title: `Giao dịch ${providerLabel} chưa thành công`,
+          description:
+            result?.gatewayMessage ||
+            `Giao dịch đã bị hủy hoặc thất bại trên cổng ${providerLabel}. Bạn có thể thử thanh toán lại.`,
+        });
+      }
+    },
+    [toast]
+  );
 
   // Gọi API-PAY-06 theo paymentId để Backend đối soát giao dịch đặt cọc VNPay
   const handleVerifyOnlinePayment = useCallback(async (paymentId, providerMethod) => {
@@ -359,15 +369,14 @@ export default function CustomerBookingDetailPage() {
       applyVerifyResultBanner(result, providerLabel);
       setRefreshKey((k) => k + 1);
     } catch (err) {
-      setOnlineVerifyBanner({
-        tone: 'error',
+      toast.error({
         title: `Chưa thể đối soát giao dịch ${providerLabel}`,
-        message: getErrorMessage(err) || 'Không thể kiểm tra trạng thái thanh toán lúc này. Vui lòng thử lại.',
+        description: getErrorMessage(err) || 'Không thể kiểm tra trạng thái thanh toán lúc này. Vui lòng thử lại.',
       });
     } finally {
       setVerifyingKey(null);
     }
-  }, [bookingId, applyVerifyResultBanner]);
+  }, [bookingId, applyVerifyResultBanner, toast]);
 
   // Gọi API-PAY-06 theo vnp_TxnRef khi VNPay redirect trình duyệt về kèm chữ ký vnp_SecureHash
   const handleVerifyVnPayReturn = useCallback(async (txnRef, vnpParams) => {
@@ -380,15 +389,14 @@ export default function CustomerBookingDetailPage() {
       applyVerifyResultBanner(result, 'VNPay');
       setRefreshKey((k) => k + 1);
     } catch (err) {
-      setOnlineVerifyBanner({
-        tone: 'error',
+      toast.error({
         title: 'Chưa thể đối soát giao dịch VNPay',
-        message: getErrorMessage(err) || 'Không thể kiểm tra trạng thái thanh toán VNPay lúc này. Vui lòng thử lại.',
+        description: getErrorMessage(err) || 'Không thể kiểm tra trạng thái thanh toán VNPay lúc này. Vui lòng thử lại.',
       });
     } finally {
       setVerifyingKey(null);
     }
-  }, [bookingId, applyVerifyResultBanner]);
+  }, [bookingId, applyVerifyResultBanner, toast]);
 
   // Tự động đối soát khi cổng VNPay (?vnp_TxnRef=...) redirect trình duyệt quay về trang chi tiết đơn
   useEffect(() => {
@@ -443,7 +451,6 @@ export default function CustomerBookingDetailPage() {
     pendingOnlineRedirectRef.current = false;
     setOnlineSubmitting(true);
     setOnlineError('');
-    setOnlineVerifyBanner(null);
     try {
       const result = await initiateOnlineDepositApi(booking.id, 'VNPAY');
       if (!result?.payUrl) {
@@ -514,7 +521,14 @@ export default function CustomerBookingDetailPage() {
               bankAccountHolder: cancelBankAccountHolder.trim().toUpperCase(),
             }),
       });
-      setCancelResult(result);
+      toast.success({
+        title: 'Đã hủy đơn đặt phòng',
+        description:
+          result.refundAmount > 0
+            ? `Số tiền yêu cầu hoàn: ${formatVnd(result.refundAmount)}. Homestay sẽ đối soát và xử lý khoản hoàn.`
+            : 'Theo chính sách hiện hành, đơn này không có khoản hoàn tiền.',
+        duration: 5500,
+      });
       setCancelModalOpen(false);
       setCancelReason('');
       setCancelBankName('');
@@ -566,7 +580,11 @@ export default function CustomerBookingDetailPage() {
         referenceCode: referenceCodeInput.trim() || booking.paymentInstruction?.transferContent || booking.code,
         proofFile,
       });
-      setProofSuccess('Đã gửi chứng từ. Quản lý sẽ xác minh khoản cọc.');
+      setProofFile(null);
+      toast.success({
+        title: 'Đã gửi chứng từ đặt cọc',
+        description: 'Quản lý cơ sở đang đối soát giao dịch và sẽ sớm xác nhận đơn cho bạn.',
+      });
       handleRefresh();
     } catch (err) {
       setProofError(getErrorMessage(err) || 'Không thể gửi chứng từ. Vui lòng thử lại.');
@@ -592,7 +610,10 @@ export default function CustomerBookingDetailPage() {
         note: serviceNoteInput.trim() || null,
       });
       setBookingServices((current) => [...current, created]);
-      setServiceSuccess(`Đã đăng ký ${created.serviceName} cho ${booking.rooms.find((room) => room.roomId === created.roomId)?.roomName || 'phòng đã chọn'}.`);
+      toast.success({
+        title: 'Đã đăng ký dịch vụ',
+        description: `${created.serviceName} cho ${booking.rooms.find((room) => room.roomId === created.roomId)?.roomName || 'phòng đã chọn'}.`,
+      });
       setServiceModalOpen(false);
       setServiceQuantityInput('1');
       setServiceDateInput('');
@@ -613,7 +634,10 @@ export default function CustomerBookingDetailPage() {
       setBookingServices((current) =>
         current.map((s) => (s.id === cancelServiceTarget.id ? { ...s, status: 'CANCELLED' } : s))
       );
-      setServiceSuccess(`Đã hủy dịch vụ ${cancelServiceTarget.serviceName}.`);
+      toast.info({
+        title: 'Đã hủy dịch vụ',
+        description: `Dịch vụ ${cancelServiceTarget.serviceName} đã được hủy khỏi đơn.`,
+      });
       setCancelServiceTarget(null);
     } catch (err) {
       setCancelServiceError(getErrorMessage(err) || 'Không thể hủy dịch vụ. Vui lòng thử lại.');
@@ -740,16 +764,8 @@ export default function CustomerBookingDetailPage() {
         </div>
       </div>
 
-      {/* Thanh tiến trình trạng thái đơn đặt phòng */}
+      {/* Thanh tiến trình trạng thái đơn đặt phòng (nguồn hiển thị trạng thái duy nhất) */}
       <BookingStatusStepper booking={booking} />
-
-      {cancelResult && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          Đơn đặt phòng đã được hủy. {cancelResult.refundAmount > 0
-            ? `Số tiền yêu cầu hoàn: ${formatVnd(cancelResult.refundAmount)}. Homestay sẽ xử lý khoản hoàn.`
-            : 'Theo chính sách, đơn này không có khoản hoàn tiền.'}
-        </div>
-      )}
 
       {verifyingKey && (
         <div role="status" className="flex items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3.5 text-sm text-sky-950">
@@ -757,73 +773,6 @@ export default function CustomerBookingDetailPage() {
           <div>
             <strong>Đang xác thực kết quả thanh toán với cổng {verifyingProviderLabel}…</strong> Vui lòng chờ trong giây lát.
           </div>
-        </div>
-      )}
-
-      {onlineVerifyBanner && (
-        <div
-          role="status"
-          className={`flex items-start justify-between gap-3 rounded-2xl border p-4 text-sm ${
-            onlineVerifyBanner.tone === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-              : onlineVerifyBanner.tone === 'pending'
-                ? 'border-amber-200 bg-amber-50 text-amber-950'
-                : 'border-rose-200 bg-rose-50 text-rose-900'
-          }`}
-        >
-          <div className="flex items-start gap-2.5">
-            {onlineVerifyBanner.tone === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
-            ) : (
-              <AlertCircle className={`mt-0.5 h-5 w-5 shrink-0 ${onlineVerifyBanner.tone === 'pending' ? 'text-amber-700' : 'text-rose-700'}`} />
-            )}
-            <div>
-              <p className="font-bold">{onlineVerifyBanner.title}</p>
-              <p className="mt-0.5">{onlineVerifyBanner.message}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setOnlineVerifyBanner(null)}
-            aria-label="Đóng thông báo"
-            className="shrink-0 rounded-lg p-1 opacity-70 hover:opacity-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
-      {proofSuccess && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-          {proofSuccess}
-        </div>
-      )}
-
-      {booking.status === 'PENDING_APPROVAL' && (
-        <div role="status" className="flex items-start gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950">
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-sky-700" />
-          <div><strong>Đã nhận chứng từ.</strong> Quản lý đang xác minh khoản cọc.</div>
-        </div>
-      )}
-
-      {/* Thông báo điều chỉnh thành công */}
-      {adjustSuccessMsg && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900 shadow-xs animate-in fade-in"
-        >
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-            <p className="font-medium">{adjustSuccessMsg}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setAdjustSuccessMsg('')}
-            className="shrink-0 rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-950 transition-colors"
-            aria-label="Đóng thông báo"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
       )}
 
@@ -1022,12 +971,11 @@ export default function CustomerBookingDetailPage() {
                 <p className="mt-1 text-sm text-[var(--color-muted)]">Chỉ dịch vụ được homestay ghi nhận đã sử dụng mới được tính vào quyết toán.</p>
               </div>
               {['PENDING_DEPOSIT', 'PENDING_APPROVAL', 'CONFIRMED', 'CHECKED_IN'].includes(booking.status) && (
-                <button type="button" onClick={() => { setServiceSuccess(''); setServiceSubmitError(''); setServiceModalOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-primary-hover)]">
+                <button type="button" onClick={() => { setServiceSubmitError(''); setServiceModalOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-primary-hover)] cursor-pointer">
                   <Plus className="h-4 w-4" /> Thêm dịch vụ
                 </button>
               )}
             </div>
-            {serviceSuccess && <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-900">{serviceSuccess}</p>}
             {bookingServicesLoading ? (
               <div aria-label="Đang tải dịch vụ" className="mt-4 space-y-3"><div className="h-16 animate-pulse rounded-xl bg-[var(--color-surface-soft)]" /><div className="h-16 animate-pulse rounded-xl bg-[var(--color-surface-soft)]" /></div>
             ) : bookingServicesError ? (

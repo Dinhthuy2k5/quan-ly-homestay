@@ -6,16 +6,17 @@ import {
   updateManagerExpenseCategoryApi,
 } from '../api';
 import { getErrorMessage } from '../../../lib/errors';
+import { useToast } from '../../../components/ui/toastContext';
 
 const INPUT_CLASS = 'min-h-11 w-full rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2.5 text-sm text-[var(--color-ink)] outline-none transition focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-soft)]';
 
 export default function ManagerExpenseCategoriesDialog({ categories, onClose, onChanged }) {
+  const toast = useToast();
   const [name, setName] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   const resetForm = () => {
     setName('');
@@ -27,7 +28,6 @@ export default function ManagerExpenseCategoriesDialog({ categories, onClose, on
     setEditingId(category.id);
     setName(category.name);
     setError('');
-    setSuccess('');
   };
 
   const submit = async (event) => {
@@ -37,7 +37,6 @@ export default function ManagerExpenseCategoriesDialog({ categories, onClose, on
     if (trimmedName.length > 100) return setError('Tên danh mục tối đa 100 ký tự.');
     setSaving(true);
     setError('');
-    setSuccess('');
     try {
       const saved = editingId
         ? await updateManagerExpenseCategoryApi(editingId, trimmedName)
@@ -48,7 +47,7 @@ export default function ManagerExpenseCategoriesDialog({ categories, onClose, on
           : [...current, saved];
         return next.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
       });
-      setSuccess(editingId ? 'Đã cập nhật danh mục.' : 'Đã tạo danh mục mới.');
+      toast.success({ title: editingId ? 'Đã cập nhật danh mục chi phí.' : 'Đã tạo danh mục chi phí mới.' });
       resetForm();
     } catch (requestError) {
       setError(getErrorMessage(requestError) || 'Không thể lưu danh mục.');
@@ -61,12 +60,11 @@ export default function ManagerExpenseCategoriesDialog({ categories, onClose, on
     if (!window.confirm(`Xóa danh mục “${category.name}”? Chỉ danh mục chưa được khoản chi nào sử dụng mới xóa được.`)) return;
     setDeletingId(category.id);
     setError('');
-    setSuccess('');
     try {
       await deleteManagerExpenseCategoryApi(category.id);
       onChanged((current) => current.filter((item) => item.id !== category.id));
       if (editingId === category.id) resetForm();
-      setSuccess('Đã xóa danh mục.');
+      toast.info({ title: `Đã xóa danh mục "${category.name}".` });
     } catch (requestError) {
       setError(getErrorMessage(requestError) || 'Không thể xóa danh mục. Nếu đã được khoản chi sử dụng, danh mục cần được giữ lại.');
     } finally {
@@ -94,7 +92,6 @@ export default function ManagerExpenseCategoriesDialog({ categories, onClose, on
             <label htmlFor="expense-category-name" className="mt-4 block text-sm font-semibold text-[var(--color-body)]">Tên danh mục <span className="text-rose-600">*</span></label>
             <input id="expense-category-name" className={`${INPUT_CLASS} mt-1.5`} value={name} onChange={(event) => setName(event.target.value)} maxLength={100} placeholder="Ví dụ: Điện nước" autoFocus />
             {error && <p role="alert" className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
-            {success && <p role="status" className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{success}</p>}
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="submit" disabled={saving} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-bold text-white hover:bg-[var(--color-primary-hover)] disabled:opacity-50"><Plus className="h-4 w-4" />{saving ? 'Đang lưu...' : editingId ? 'Lưu thay đổi' : 'Thêm danh mục'}</button>
               {editingId && <button type="button" onClick={resetForm} className="min-h-10 rounded-xl px-3 text-sm font-semibold text-[var(--color-body)] hover:bg-gray-100">Hủy sửa</button>}

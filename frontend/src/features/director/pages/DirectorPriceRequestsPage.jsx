@@ -16,11 +16,11 @@ import {
   RotateCcw,
   User as UserIcon,
   Users,
-  X,
   XCircle,
 } from 'lucide-react';
 import { getDirectorHomestaysApi, getDirectorPriceRequestsApi } from '../api';
 import PriceRequestDetailDrawer from '../components/PriceRequestDetailDrawer';
+import { useToast } from '../../../components/ui/toastContext';
 import { formatDate, formatDateTime, formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
 import {
@@ -376,15 +376,7 @@ export function DirectorPriceRequestsPage() {
 
   // Yêu cầu đang mở trong ngăn kéo chi tiết (API-DIR-PRICE-02 / 03 / 04)
   const [selectedRequestId, setSelectedRequestId] = useState(null);
-  // Thông báo kết quả sau khi phê duyệt hoặc từ chối yêu cầu giá (API-DIR-PRICE-03 / 04)
-  const [actionFeedback, setActionFeedback] = useState(null);
-
-  // Tự ẩn banner thông báo xử lý sau 6,5 giây
-  useEffect(() => {
-    if (!actionFeedback) return undefined;
-    const timer = window.setTimeout(() => setActionFeedback(null), 6500);
-    return () => window.clearTimeout(timer);
-  }, [actionFeedback]);
+  const toast = useToast();
 
   // 1. Tải danh sách cơ sở homestay phục vụ dropdown lọc
   useEffect(() => {
@@ -531,10 +523,11 @@ export function DirectorPriceRequestsPage() {
       ? ` · ${detail.homestayName}${detail.roomName ? ` — ${detail.roomName}` : ''}`
       : '';
 
-    setActionFeedback({
-      tone: 'approved',
-      requestId: reqId,
-      message: `Đã phê duyệt yêu cầu #${reqId}: ${actionSummary}${scopeSuffix}.`,
+    toast.success({
+      title: `Đã phê duyệt yêu cầu #${reqId}`,
+      description: `${actionSummary}${scopeSuffix}.`,
+      duration: 5500,
+      action: reqId != null ? { label: 'Xem lại chi tiết', onClick: () => setSelectedRequestId(reqId) } : undefined,
     });
     refreshAfterReview();
   };
@@ -546,10 +539,11 @@ export function DirectorPriceRequestsPage() {
       ? ` (${detail.homestayName}${detail.roomName ? ` — ${detail.roomName}` : ''})`
       : '';
 
-    setActionFeedback({
-      tone: 'rejected',
-      requestId: reqId,
-      message: `Đã từ chối yêu cầu #${reqId}${scopeSuffix} — bảng giá hiện hành được giữ nguyên.${reasonText}`,
+    toast.warning({
+      title: `Đã từ chối yêu cầu #${reqId}`,
+      description: `Bảng giá hiện hành được giữ nguyên${scopeSuffix}.${reasonText}`,
+      duration: 6000,
+      action: reqId != null ? { label: 'Xem lại chi tiết', onClick: () => setSelectedRequestId(reqId) } : undefined,
     });
     refreshAfterReview();
   };
@@ -795,54 +789,6 @@ export function DirectorPriceRequestsPage() {
           )}
         </form>
       </section>
-
-      {/* ── Banner kết quả xử lý (API-DIR-PRICE-03 / 04) ── */}
-      {actionFeedback && (
-        <div
-          role="status"
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-sm ${
-            actionFeedback.tone === 'rejected'
-              ? 'border-rose-200 bg-rose-50 text-rose-900'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-          }`}
-        >
-          <span className="flex items-center gap-2 font-medium">
-            {actionFeedback.tone === 'rejected' ? (
-              <XCircle className="h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-            )}
-            <span>{actionFeedback.message}</span>
-          </span>
-          <div className="flex items-center gap-2">
-            {actionFeedback.requestId != null && (
-              <button
-                type="button"
-                onClick={() => setSelectedRequestId(actionFeedback.requestId)}
-                className={`rounded-lg border bg-white px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                  actionFeedback.tone === 'rejected'
-                    ? 'border-rose-300 text-rose-800 hover:bg-rose-100/60'
-                    : 'border-emerald-300 text-emerald-800 hover:bg-emerald-100/60'
-                }`}
-              >
-                Xem lại chi tiết
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setActionFeedback(null)}
-              aria-label="Đóng thông báo xử lý"
-              className={`grid h-7 w-7 place-items-center rounded-lg transition cursor-pointer ${
-                actionFeedback.tone === 'rejected'
-                  ? 'text-rose-700 hover:bg-rose-100'
-                  : 'text-emerald-700 hover:bg-emerald-100'
-              }`}
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* ── Banner lỗi API ── */}
       {error && (

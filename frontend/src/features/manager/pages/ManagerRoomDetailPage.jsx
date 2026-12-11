@@ -6,7 +6,6 @@ import {
   Edit,
   PowerOff,
   AlertCircle,
-  CheckCircle2,
   MapPin,
   Phone,
   Building2,
@@ -21,6 +20,7 @@ import {
 } from '../api';
 import { AirbnbAmenityList, AmenityBadge } from '../components/AmenityIcon';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { useToast } from '../../../components/ui/toastContext';
 import { formatVnd, formatDateTime } from '../../../lib/format';
 import { fileUrl } from '../../../lib/api/client';
 import MediaManager from '../components/MediaManager';
@@ -38,8 +38,8 @@ export function ManagerRoomDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Toasts
-  const [toast, setToast] = useState({ type: '', message: '' });
+  // Toasts dùng chung
+  const toast = useToast();
 
   // Modals
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -116,8 +116,11 @@ export function ManagerRoomDetailPage() {
   }, [roomId]);
 
   const showToast = (type, message) => {
-    setToast({ type, message });
-    setTimeout(() => setToast({ type: '', message: '' }), 4000);
+    if (type === 'error') {
+      toast.error({ title: message });
+    } else {
+      toast.success({ title: message });
+    }
   };
 
   const handleEditSubmit = async (e) => {
@@ -204,24 +207,6 @@ export function ManagerRoomDetailPage() {
 
   return (
     <div className="mx-auto max-w-7xl px-2 sm:px-4 py-4 space-y-6">
-      {/* Toast thông báo */}
-      {toast.message && (
-        <div
-          className={`fixed bottom-6 right-6 z-[var(--z-toast)] flex items-center gap-3 rounded-2xl px-5 py-3.5 shadow-[var(--shadow-2)] transition-all ${
-            toast.type === 'success'
-              ? 'bg-emerald-600 text-white'
-              : 'bg-rose-600 text-white'
-          }`}
-        >
-          {toast.type === 'success' ? (
-            <CheckCircle2 className="h-5 w-5 shrink-0" />
-          ) : (
-            <AlertCircle className="h-5 w-5 shrink-0" />
-          )}
-          <span className="text-sm font-medium">{toast.message}</span>
-        </div>
-      )}
-
       {/* Breadcrumb & Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Link

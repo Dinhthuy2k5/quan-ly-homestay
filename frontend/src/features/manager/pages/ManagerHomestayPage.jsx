@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Building2, MapPin, Phone, Edit3, CheckCircle2, AlertCircle, Save, X } from 'lucide-react';
+import { Building2, MapPin, Phone, Edit3, AlertCircle, Save, X } from 'lucide-react';
 import { getAssignedHomestayApi, updateAssignedHomestayApi, getManagerHomestayPoliciesApi } from '../api';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { useToast } from '../../../components/ui/toastContext';
 import MediaManager from '../components/MediaManager';
 import HomestayPolicySection from '../../homestays/components/HomestayPolicySection';
 
 export function ManagerHomestayPage() {
   const context = useOutletContext();
+  const toast = useToast();
   const [homestay, setHomestay] = useState(context?.homestay || null);
   const [loading, setLoading] = useState(!context?.homestay);
   const [isEditing, setIsEditing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
   const [formData, setFormData] = useState({
@@ -86,7 +87,6 @@ export function ManagerHomestayPage() {
         description: homestay.description || '',
       });
       setIsEditing(true);
-      setSuccessMessage('');
       setErrorMessage('');
     }
   };
@@ -118,7 +118,10 @@ export function ManagerHomestayPage() {
       const updated = await updateAssignedHomestayApi(formData);
       setHomestay(updated);
       setIsEditing(false);
-      setSuccessMessage('Cập nhật thông tin cơ sở homestay thành công!');
+      toast.success({
+        title: 'Cập nhật hồ sơ thành công',
+        description: 'Thông tin cơ sở homestay đã được lưu.',
+      });
       if (context?.reloadHomestay) context.reloadHomestay();
     } catch (err) {
       setErrorMessage(err.response?.data?.error?.message || 'Có lỗi xảy ra khi cập nhật.');
@@ -147,13 +150,6 @@ export function ManagerHomestayPage() {
 
   return (
     <div className="space-y-6">
-      {successMessage && (
-        <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-emerald-200 bg-emerald-50 p-4 text-emerald-800 text-sm">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-          <span>{successMessage}</span>
-        </div>
-      )}
-
       {errorMessage && (
         <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-rose-200 bg-rose-50 p-4 text-rose-800 text-sm">
           <AlertCircle className="h-5 w-5 shrink-0 text-rose-600" />

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   AlertCircle,
@@ -23,6 +23,7 @@ import { getManagerServiceCategoriesApi, getManagerServicesApi } from '../api';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import EmptyState from '../../../components/ui/EmptyState';
 import ErrorBanner from '../../../components/ui/ErrorBanner';
+import { useToast } from '../../../components/ui/toastContext';
 import { formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
 
@@ -36,8 +37,9 @@ export default function ManagerServicesPage() {
   const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Toast state
-  const [successToast, setSuccessToast] = useState('');
+  // Toast dùng chung
+  const toast = useToast();
+  const shownFlashRef = useRef('');
 
   // View mode: 'grid' or 'table'
   const [viewMode, setViewMode] = useState('grid');
@@ -115,18 +117,13 @@ export default function ManagerServicesPage() {
 
   // Listen for flash success message from subpages (e.g. create service page)
   useEffect(() => {
-    if (location.state?.successMessage) {
-      setSuccessToast(location.state.successMessage);
+    const msg = location.state?.successMessage;
+    if (msg && shownFlashRef.current !== msg) {
+      shownFlashRef.current = msg;
+      toast.success({ title: msg });
       window.history.replaceState({}, document.title);
     }
-  }, [location.state]);
-
-  // Auto-dismiss success toast after 4s
-  useEffect(() => {
-    if (!successToast) return;
-    const timer = setTimeout(() => setSuccessToast(''), 4000);
-    return () => clearTimeout(timer);
-  }, [successToast]);
+  }, [location.state, toast]);
 
   // Reset all filters
   const handleResetFilters = () => {
@@ -224,24 +221,6 @@ export default function ManagerServicesPage() {
           </div>
         </div>
       </div>
-
-      {/* ── Success Toast Alert ─────────────────────────────────── */}
-      {successToast && (
-        <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 border border-emerald-200 shadow-sm animate-in fade-in duration-200">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span>{successToast}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessToast('')}
-            className="text-emerald-700 hover:text-emerald-900 ml-3"
-            title="Đóng"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* ── KPI / Overview Highlights ─────────────────────────── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
