@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { fetchCustomerBookingsApi } from '../api';
 import BookingCard from '../components/BookingCard';
-import PaymentInstructionModal from '../components/PaymentInstructionModal';
 import { getErrorMessage } from '../../../lib/errors';
 
 const STATUS_TABS = [
@@ -55,8 +54,6 @@ export default function CustomerBookingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
-
-  const [paymentModalBooking, setPaymentModalBooking] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -198,11 +195,7 @@ export default function CustomerBookingsPage() {
       ) : items.length > 0 ? (
         <div className="space-y-4">
           {items.map((booking) => (
-            <BookingCard
-              key={booking.id}
-              booking={booking}
-              onOpenPayment={setPaymentModalBooking}
-            />
+            <BookingCard key={booking.id} booking={booking} />
           ))}
 
           {/* Phân trang */}
@@ -272,14 +265,6 @@ export default function CustomerBookingsPage() {
             )}
           </div>
         </div>
-      )}
-
-      {/* Modal hướng dẫn chuyển khoản cọc */}
-      {paymentModalBooking && (
-        <PaymentInstructionModal
-          booking={paymentModalBooking}
-          onClose={() => setPaymentModalBooking(null)}
-        />
       )}
     </div>
   );

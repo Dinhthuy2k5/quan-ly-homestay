@@ -13,11 +13,12 @@ import {
   Users,
 } from 'lucide-react';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import HoldCountdown from './HoldCountdown';
 import { fileUrl } from '../../../lib/api/client';
 import { formatDate, formatDateTime, formatVnd, nightsBetween } from '../../../lib/format';
 import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 
-export default function BookingCard({ booking, onOpenPayment }) {
+export default function BookingCard({ booking }) {
   const [copiedCode, setCopiedCode] = useState(false);
 
   const nights = nightsBetween(booking.checkInDate, booking.checkOutDate);
@@ -150,27 +151,22 @@ export default function BookingCard({ booking, onOpenPayment }) {
 
           {/* Nút hành động */}
           <div className="mt-4 pt-3 border-t border-[var(--color-border)] space-y-2">
-            {isPendingDeposit && (
-              <button
-                type="button"
-                onClick={() => onOpenPayment?.(booking)}
+            {isPendingDeposit ? (
+              <Link
+                to={`/customer/bookings/${booking.id}`}
                 className="flex w-full min-h-10 items-center justify-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 text-xs font-bold text-white shadow-xs hover:bg-[var(--color-primary-hover)] transition-colors"
               >
                 <CreditCard className="h-3.5 w-3.5" />
-                <span>Xem chuyển khoản cọc</span>
-              </button>
+                <span>Thanh toán cọc ngay</span>
+              </Link>
+            ) : (
+              <Link
+                to={`/customer/bookings/${booking.id}`}
+                className="flex w-full min-h-9 items-center justify-center rounded-[var(--radius-sm)] border border-transparent bg-[var(--color-primary)] px-3 text-xs font-semibold text-white shadow-xs hover:bg-[var(--color-primary-hover)] transition-colors"
+              >
+                Chi tiết đơn đặt
+              </Link>
             )}
-
-            <Link
-              to={`/customer/bookings/${booking.id}`}
-              className={`flex w-full min-h-9 items-center justify-center rounded-[var(--radius-sm)] border px-3 text-xs font-semibold transition-colors ${
-                !isPendingDeposit
-                  ? 'bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-hover)] border-transparent shadow-xs'
-                  : 'border-[var(--color-border)] bg-white text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)]'
-              }`}
-            >
-              Chi tiết đơn đặt
-            </Link>
 
             {primaryRoom?.roomId && (
               <Link
@@ -184,22 +180,22 @@ export default function BookingCard({ booking, onOpenPayment }) {
         </div>
       </div>
 
-      {/* Banner cảnh báo thời hạn cọc cho PENDING_DEPOSIT */}
+      {/* Banner cảnh báo & đếm ngược thời hạn cọc cho PENDING_DEPOSIT */}
       {isPendingDeposit && booking.holdExpiresAt && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200 bg-amber-50/70 px-5 py-2.5 sm:px-6 text-xs text-amber-900">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-amber-200 bg-amber-50/70 px-5 py-2.5 sm:px-6 text-xs text-amber-900">
+          <div className="flex flex-wrap items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
             <span>
-              Phòng đang được giữ đến: <strong>{formatDateTime(booking.holdExpiresAt)}</strong>
+              Giữ phòng đến <strong>{formatDateTime(booking.holdExpiresAt)}</strong>
             </span>
+            <HoldCountdown expiresAt={booking.holdExpiresAt} variant="pill" />
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenPayment?.(booking)}
-            className="font-bold underline text-amber-900 hover:text-amber-950"
+          <Link
+            to={`/customer/bookings/${booking.id}`}
+            className="font-bold underline text-amber-950 hover:text-[var(--color-primary)]"
           >
-            Thanh toán cọc ngay ›
-          </button>
+            Thanh toán cọc (VNPay / QR) ›
+          </Link>
         </div>
       )}
     </article>

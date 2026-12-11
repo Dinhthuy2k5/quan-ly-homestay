@@ -4,6 +4,7 @@ import { formatVnd, formatDate, formatDateTime, nightsBetween, getNextDate } fro
 import { getStatusInfo } from '../status.js';
 import { getErrorMessage, ERROR_MESSAGES } from '../errors.js';
 import { resolveEffectiveProposedRule } from '../pricing.js';
+import { buildVietQrUrl, resolveVietQrBank } from '../banks.js';
 import { validateEmail, validatePhone, validateHotlinePhone, validateBankAccountNumber, validateBankAccountHolder, normalizeBankAccountHolder } from '../validation.js';
 
 test('formatVnd formats money integers correctly to Vietnamese Dong', () => {
@@ -236,4 +237,26 @@ test('resolveEffectiveProposedRule merges partial UPDATE JSON with currentRule w
   });
   assert.equal(fullUpdate.name, 'Cuối tuần mở rộng');
   assert.equal(fullUpdate.weekdays, undefined);
+});
+
+test('resolveVietQrBank and buildVietQrUrl generate valid NAPAS VietQR links', () => {
+  const vcb = resolveVietQrBank('Vietcombank');
+  assert.equal(vcb?.bin, '970436');
+
+  const mb = resolveVietQrBank('MB Bank');
+  assert.equal(mb?.bin, '970422');
+
+  const url = buildVietQrUrl({
+    bankName: 'Vietcombank',
+    accountNumber: '0123 456 789',
+    accountHolder: 'NGUYEN VAN A',
+    amount: 450000,
+    addInfo: 'HS-261211-ABC123 DAT COC',
+  });
+  assert.ok(url.startsWith('https://img.vietqr.io/image/970436-0123456789-compact2.png?'));
+  assert.match(url, /amount=450000/);
+  assert.match(url, /addInfo=HS-261211-ABC123\+DAT\+COC/);
+  assert.match(url, /accountName=NGUYEN\+VAN\+A/);
+
+  assert.equal(buildVietQrUrl({ bankName: 'Unknown Bank', accountNumber: '123456' }), null);
 });

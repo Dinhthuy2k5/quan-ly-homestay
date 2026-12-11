@@ -53,6 +53,9 @@ import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 import { getErrorMessage } from '../../../lib/errors';
 import { validateBankAccountNumber, validateBankAccountHolder, normalizeBankAccountHolder } from '../../../lib/validation';
 import OptionalNotePicker from '../../../components/ui/OptionalNotePicker';
+import BookingStatusStepper from '../components/BookingStatusStepper';
+import HoldCountdown from '../components/HoldCountdown';
+import VietQrCard from '../components/VietQrCard';
 
 function previousDateKey(value) {
   if (!value) return undefined;
@@ -728,7 +731,7 @@ export default function CustomerBookingDetailPage() {
                 setCancelError('');
                 setCancelModalOpen(true);
               }}
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
             >
               <Ban className="h-4 w-4" />
               <span>Hủy đặt phòng</span>
@@ -736,6 +739,9 @@ export default function CustomerBookingDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Thanh tiến trình trạng thái đơn đặt phòng */}
+      <BookingStatusStepper booking={booking} />
 
       {cancelResult && (
         <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -821,18 +827,21 @@ export default function CustomerBookingDetailPage() {
         </div>
       )}
 
-      {/* Cảnh báo giữ phòng khi chờ đặt cọc */}
+      {/* Cảnh báo giữ phòng & đếm ngược thời hạn cọc */}
       {isPendingDeposit && booking.holdExpiresAt && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:p-5 text-amber-900 shadow-xs">
           <AlertCircle className="h-5 w-5 shrink-0 text-amber-700 mt-0.5" />
           <div className="flex-1 text-sm">
-            <h3 className="font-bold text-amber-950">Thời hạn giữ chỗ phòng</h3>
-            <p className="mt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-amber-950">Thời hạn giữ chỗ phòng</h3>
+              <HoldCountdown expiresAt={booking.holdExpiresAt} variant="pill" />
+            </div>
+            <p className="mt-1.5">
               Phòng đang được tạm giữ cho bạn đến{' '}
               <strong className="font-bold underline decoration-amber-400">
                 {formatDateTime(booking.holdExpiresAt)}
               </strong>
-              . Quý khách vui lòng chuyển khoản đặt cọc{' '}
+              . Quý khách vui lòng thanh toán đặt cọc{' '}
               <strong>{formatVnd(booking.depositAmount)}</strong> trước thời hạn trên để hoàn tất việc giữ chỗ.
             </p>
           </div>
@@ -1203,98 +1212,108 @@ export default function CustomerBookingDetailPage() {
                 </div>
               ) : instruction ? (
                 <div className="space-y-4">
-                  <div className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm">
-                    <div className="flex items-center justify-between pb-2 border-b border-[var(--color-border)]">
-                      <span className="text-xs text-[var(--color-muted)]">Ngân hàng</span>
-                      <span className="font-bold text-[var(--color-ink)]">{instruction.bankName}</span>
-                    </div>
+                  <div className="grid gap-4 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] md:items-start">
+                    <VietQrCard
+                      bankName={instruction.bankName}
+                      accountNumber={instruction.bankAccountNumber}
+                      accountHolder={instruction.bankAccountHolder}
+                      amount={booking.depositAmount}
+                      transferContent={instruction.transferContent}
+                    />
 
-                    <div className="flex items-center justify-between py-1">
-                      <div>
-                        <span className="text-xs text-[var(--color-muted)]">Số tài khoản</span>
-                        <p className="text-base font-mono font-bold tracking-wider text-[var(--color-ink)]">
-                          {instruction.bankAccountNumber}
-                        </p>
+                    <div className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm">
+                      <div className="flex items-center justify-between pb-2 border-b border-[var(--color-border)]">
+                        <span className="text-xs text-[var(--color-muted)]">Ngân hàng</span>
+                        <span className="font-bold text-[var(--color-ink)] text-right">{instruction.bankName}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(instruction.bankAccountNumber, 'bank-acc')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] shadow-xs transition-colors"
-                      >
-                        {copiedKey === 'bank-acc' ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            <span className="text-emerald-700">Đã chép</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5 text-[var(--color-muted)]" />
-                            <span>Sao chép</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
 
-                    <div className="flex items-center justify-between py-1 border-t border-[var(--color-border)] pt-2.5">
-                      <span className="text-xs text-[var(--color-muted)]">Chủ tài khoản</span>
-                      <span className="font-semibold uppercase text-[var(--color-ink)]">
-                        {instruction.bankAccountHolder}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between py-1 border-t border-[var(--color-border)] pt-2.5">
-                      <div>
-                        <span className="text-xs text-[var(--color-muted)]">Số tiền cọc cần chuyển</span>
-                        <p className="text-base font-bold text-[var(--color-primary)]">
-                          {formatVnd(booking.depositAmount)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(booking.depositAmount, 'deposit-amount')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] shadow-xs transition-colors"
-                      >
-                        {copiedKey === 'deposit-amount' ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            <span className="text-emerald-700">Đã chép</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5 text-[var(--color-muted)]" />
-                            <span>Sao chép</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 mt-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-emerald-900">
-                            Nội dung chuyển khoản (bắt buộc):
-                          </p>
-                          <p className="font-mono font-bold text-emerald-950 text-sm mt-0.5 truncate">
-                            {instruction.transferContent}
+                      <div className="flex items-center justify-between py-1">
+                        <div>
+                          <span className="text-xs text-[var(--color-muted)]">Số tài khoản</span>
+                          <p className="text-base font-mono font-bold tracking-wider text-[var(--color-ink)]">
+                            {instruction.bankAccountNumber}
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => copyToClipboard(instruction.transferContent, 'transfer-content')}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors shadow-xs"
+                          onClick={() => copyToClipboard(instruction.bankAccountNumber, 'bank-acc')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] shadow-xs transition-colors cursor-pointer"
                         >
-                          {copiedKey === 'transfer-content' ? (
+                          {copiedKey === 'bank-acc' ? (
                             <>
-                              <Check className="h-3.5 w-3.5" />
-                              <span>Đã chép</span>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              <span className="text-emerald-700">Đã chép</span>
                             </>
                           ) : (
                             <>
-                              <Copy className="h-3.5 w-3.5" />
+                              <Copy className="h-3.5 w-3.5 text-[var(--color-muted)]" />
                               <span>Sao chép</span>
                             </>
                           )}
                         </button>
+                      </div>
+
+                      <div className="flex items-center justify-between py-1 border-t border-[var(--color-border)] pt-2.5">
+                        <span className="text-xs text-[var(--color-muted)]">Chủ tài khoản</span>
+                        <span className="font-semibold uppercase text-[var(--color-ink)] text-right">
+                          {instruction.bankAccountHolder}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between py-1 border-t border-[var(--color-border)] pt-2.5">
+                        <div>
+                          <span className="text-xs text-[var(--color-muted)]">Số tiền cọc cần chuyển</span>
+                          <p className="text-base font-bold text-[var(--color-primary)]">
+                            {formatVnd(booking.depositAmount)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(booking.depositAmount, 'deposit-amount')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] shadow-xs transition-colors cursor-pointer"
+                        >
+                          {copiedKey === 'deposit-amount' ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              <span className="text-emerald-700">Đã chép</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5 text-[var(--color-muted)]" />
+                              <span>Sao chép</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 mt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-emerald-900">
+                              Nội dung chuyển khoản (bắt buộc):
+                            </p>
+                            <p className="font-mono font-bold text-emerald-950 text-sm mt-0.5 truncate">
+                              {instruction.transferContent}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(instruction.transferContent, 'transfer-content')}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors shadow-xs cursor-pointer"
+                          >
+                            {copiedKey === 'transfer-content' ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Đã chép</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>Sao chép</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
