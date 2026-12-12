@@ -233,7 +233,7 @@ export default function BookingQuickDrawer({ booking, onClose }) {
               )}
             </div>
 
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-2 text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-[var(--color-muted)]">Tiền phòng ({nights} đêm)</span>
                 <span className="font-semibold tabular-nums text-[var(--color-ink)]">{formatVnd(totalRoomPrice)}</span>
@@ -253,19 +253,19 @@ export default function BookingQuickDrawer({ booking, onClose }) {
               {lateCheckoutFee > 0 && (
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--color-muted)]">Phụ thu trả muộn</span>
-                  <span className="font-semibold tabular-nums text-amber-700">{formatVnd(lateCheckoutFee)}</span>
+                  <span className="font-semibold tabular-nums text-[var(--color-warning)]">{formatVnd(lateCheckoutFee)}</span>
                 </div>
               )}
               {paidAmount != null && (
                 <div className="flex items-center justify-between border-t border-[var(--color-border)] pt-2">
                   <span className="text-[var(--color-muted)]">Đã thu</span>
-                  <span className="font-bold tabular-nums text-emerald-700">{formatVnd(paidAmount)}</span>
+                  <span className="font-semibold tabular-nums text-[var(--color-success)]">{formatVnd(paidAmount)}</span>
                 </div>
               )}
               {outstandingAmount != null && (
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-bold text-[var(--color-ink)]">Còn phải thu</span>
-                  <span className="font-extrabold tabular-nums text-[var(--color-ink)]">
+                  <span className="font-bold tabular-nums text-[var(--color-ink)]">
                     {formatVnd(outstandingAmount)}
                   </span>
                 </div>
@@ -290,8 +290,9 @@ export default function BookingQuickDrawer({ booking, onClose }) {
           {merged.status === 'PENDING_APPROVAL' && (
             <Link
               to={`/manager/bookings/${merged.id}`}
+              state={{ initialTab: 'folio' }}
               onClick={onClose}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 text-sm font-bold text-white shadow-xs transition hover:bg-sky-700"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--color-primary-hover)]"
             >
               <ShieldCheck className="h-4 w-4" />
               <span>Đối chiếu & Duyệt cọc</span>
@@ -303,7 +304,7 @@ export default function BookingQuickDrawer({ booking, onClose }) {
               to={`/manager/bookings/${merged.id}`}
               state={{ openCheckIn: true }}
               onClick={onClose}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-bold text-white shadow-xs transition hover:bg-[var(--color-primary-hover)]"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-success)] px-4 text-sm font-semibold text-white shadow-xs transition hover:brightness-95"
             >
               <LogIn className="h-4 w-4" />
               <span>Nhận phòng (Check-in)</span>
@@ -314,7 +315,7 @@ export default function BookingQuickDrawer({ booking, onClose }) {
             <Link
               to={`/manager/bookings/${merged.id}/check-out`}
               onClick={onClose}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-ink)] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-black"
             >
               <LogOut className="h-4 w-4" />
               <span>Trả phòng & Quyết toán</span>
@@ -324,7 +325,7 @@ export default function BookingQuickDrawer({ booking, onClose }) {
           <Link
             to={`/manager/bookings/${merged.id}`}
             onClick={onClose}
-            className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-4 text-xs sm:text-sm font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)]"
+            className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-4 text-sm font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)]"
           >
             <span>Mở toàn trang chi tiết đơn</span>
             <ArrowRight className="h-4 w-4" />

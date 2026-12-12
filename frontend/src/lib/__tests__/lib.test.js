@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatVnd, formatDate, formatDateTime, nightsBetween, getNextDate } from '../format.js';
+import { formatVnd, formatDate, formatDateTime, nightsBetween, getNextDate, vndToVietnameseWords } from '../format.js';
 import { getStatusInfo } from '../status.js';
 import { getErrorMessage, ERROR_MESSAGES } from '../errors.js';
 import { resolveEffectiveProposedRule } from '../pricing.js';
@@ -259,4 +259,12 @@ test('resolveVietQrBank and buildVietQrUrl generate valid NAPAS VietQR links', (
   assert.match(url, /accountName=NGUYEN\+VAN\+A/);
 
   assert.equal(buildVietQrUrl({ bankName: 'Unknown Bank', accountNumber: '123456' }), null);
+});
+
+test('vndToVietnameseWords converts VND integers into formal Vietnamese invoice words', () => {
+  assert.equal(vndToVietnameseWords(0), 'Không đồng.');
+  assert.equal(vndToVietnameseWords(15000), 'Mười lăm nghìn đồng chẵn.');
+  assert.equal(vndToVietnameseWords(105000), 'Một trăm linh năm nghìn đồng chẵn.');
+  assert.equal(vndToVietnameseWords(2640000), 'Hai triệu sáu trăm bốn mươi nghìn đồng chẵn.');
+  assert.equal(vndToVietnameseWords(1021000), 'Một triệu không trăm hai mươi mốt nghìn đồng chẵn.');
 });

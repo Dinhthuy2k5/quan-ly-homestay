@@ -89,3 +89,68 @@ export function getNextDate(dateStr, days = 1) {
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+const VI_DIGITS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
+const VI_SCALES = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ'];
+
+function readThreeDigits(num, hasHigherGroup) {
+  const hundreds = Math.floor(num / 100);
+  const tens = Math.floor((num % 100) / 10);
+  const ones = num % 10;
+  const parts = [];
+
+  if (hundreds > 0 || hasHigherGroup) {
+    parts.push(`${VI_DIGITS[hundreds]} trăm`);
+  }
+
+  if (tens > 1) {
+    parts.push(`${VI_DIGITS[tens]} mươi`);
+    if (ones === 1) parts.push('mốt');
+    else if (ones === 4) parts.push('tư');
+    else if (ones === 5) parts.push('lăm');
+    else if (ones > 0) parts.push(VI_DIGITS[ones]);
+  } else if (tens === 1) {
+    parts.push('mười');
+    if (ones === 5) parts.push('lăm');
+    else if (ones > 0) parts.push(VI_DIGITS[ones]);
+  } else if (ones > 0) {
+    if (hundreds > 0 || hasHigherGroup) {
+      parts.push('linh');
+    }
+    parts.push(VI_DIGITS[ones]);
+  }
+
+  return parts.join(' ');
+}
+
+/**
+ * Chuyển số tiền nguyên (VND) sang chữ tiếng Việt chuẩn chứng từ kế toán / hóa đơn.
+ * @param {number|null|undefined} amount
+ * @returns {string} ví dụ: "Hai triệu sáu trăm bốn mươi nghìn đồng chẵn."
+ */
+export function vndToVietnameseWords(amount) {
+  if (amount === null || amount === undefined || isNaN(Number(amount))) return '';
+  const rounded = Math.round(Number(amount));
+  if (rounded === 0) return 'Không đồng.';
+
+  const isNegative = rounded < 0;
+  let remaining = Math.abs(rounded);
+  const groups = [];
+  while (remaining > 0) {
+    groups.push(remaining % 1000);
+    remaining = Math.floor(remaining / 1000);
+  }
+
+  const parts = [];
+  for (let i = groups.length - 1; i >= 0; i -= 1) {
+    const grp = groups[i];
+    if (grp === 0) continue;
+    const hasHigher = i < groups.length - 1;
+    const text = readThreeDigits(grp, hasHigher);
+    const scale = VI_SCALES[i] || '';
+    parts.push(scale ? `${text} ${scale}` : text);
+  }
+
+  const raw = `${isNegative ? 'âm ' : ''}${parts.join(' ')} đồng chẵn.`;
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}

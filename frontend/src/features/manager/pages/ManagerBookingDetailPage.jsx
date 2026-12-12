@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -14,24 +14,26 @@ import {
   FileText,
   LogIn,
   LogOut,
-  Mail,
   Phone,
   Plus,
+  Printer,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Tag,
-  User,
   UserCheck,
+  Wallet,
   X,
   XCircle,
 } from 'lucide-react';
 import { bookManagerServiceApi, cancelManagerBookingApi, cancelManagerServiceApi, checkInManagerBookingApi, confirmManagerRefundApi, fetchManagerBookingDetailApi, fetchManagerDepositProofApi, getManagerBookingBalanceApi, getManagerHomestayPoliciesApi, getManagerServicesApi, recordManagerDirectDepositApi, reviewManagerDepositApi } from '../api';
 import OptionalNotePicker from '../../../components/ui/OptionalNotePicker';
 import ExtendStayModal from '../components/ExtendStayModal';
+import BookingFolioInvoiceModal from '../components/BookingFolioInvoiceModal';
+import BookingFolioTabContent from '../components/BookingFolioTabContent';
+import HoldCountdown from '../../bookings/components/HoldCountdown';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import BankSelect from '../../../components/ui/BankSelect';
-import { fileUrl } from '../../../lib/api/client';
 import { formatDate, formatDateTime, formatVnd, nightsBetween } from '../../../lib/format';
 import { useToast } from '../../../components/ui/toastContext';
 import { getErrorMessage } from '../../../lib/errors';
@@ -123,8 +125,16 @@ export default function ManagerBookingDetailPage() {
   const { bookingId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const outletContext = useOutletContext();
+  const homestayFromContext = outletContext?.homestay || null;
   const toast = useToast();
   const shownAdjustToastRef = React.useRef('');
+
+  const [activeTab, setActiveTab] = useState(() => {
+    const initial = location.state?.initialTab;
+    return ['overview', 'services', 'folio', 'policies'].includes(initial) ? initial : 'overview';
+  });
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
 
   const [booking, setBooking] = useState(null);
   const [balance, setBalance] = useState(null);
@@ -201,25 +211,15 @@ export default function ManagerBookingDetailPage() {
   const [checkInSubmitting, setCheckInSubmitting] = useState(false);
   const [checkInError, setCheckInError] = useState('');
   const [extendModalOpen, setExtendModalOpen] = useState(() => Boolean(location.state?.openExtendStay));
+  const [nowDate, setNowDate] = useState(() => new Date());
+  const shouldOpenCheckInRef = React.useRef(Boolean(location.state?.openCheckIn));
 
   useEffect(() => {
-    if (booking && booking.status === 'CONFIRMED' && location.state?.openCheckIn) {
-      const now = new Date();
-      const currentDateTimeStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const checkInStartStr = booking.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
-
-      const tooEarly = Boolean(checkInStartStr && currentDateTimeStr < checkInStartStr);
-      const expired = Boolean(booking.checkOutDate && today >= booking.checkOutDate);
-      if (!tooEarly && !expired) {
-        setCheckInError('');
-        setCheckInNote('');
-        setActualGuestCount(booking.guestCount || 1);
-        setCheckInModalOpen(true);
-      }
-      window.history.replaceState({}, document.title);
-    }
-  }, [booking, location.state]);
+    const timer = window.setInterval(() => {
+      setNowDate(new Date());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (booking && booking.status === 'CHECKED_IN' && location.state?.openCheckOut) {
@@ -248,6 +248,27 @@ export default function ManagerBookingDetailPage() {
         setBalance(balanceData);
         setHomestayPolicies(policiesData);
         setError('');
+
+        if (
+          bookingData &&
+          bookingData.status === 'CONFIRMED' &&
+          shouldOpenCheckInRef.current
+        ) {
+          shouldOpenCheckInRef.current = false;
+          const current = new Date();
+          const curDt = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}T${String(current.getHours()).padStart(2, '0')}:${String(current.getMinutes()).padStart(2, '0')}`;
+          const curDay = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`;
+          const startStr = bookingData.checkInDate ? `${bookingData.checkInDate}T${CHECK_IN_TIME}` : null;
+          const tooEarly = Boolean(startStr && curDt < startStr);
+          const expired = Boolean(bookingData.checkOutDate && curDay >= bookingData.checkOutDate);
+          if (!tooEarly && !expired) {
+            setCheckInError('');
+            setCheckInNote('');
+            setActualGuestCount(bookingData.guestCount || 1);
+            setCheckInModalOpen(true);
+          }
+          window.history.replaceState({}, document.title);
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -320,8 +341,8 @@ export default function ManagerBookingDetailPage() {
     const rawRefundRules = Array.isArray(parsedPolicy?.refundRules) && parsedPolicy.refundRules.length > 0
       ? parsedPolicy.refundRules
       : Array.isArray(cancellation?.refundRules)
-      ? cancellation.refundRules
-      : [];
+        ? cancellation.refundRules
+        : [];
 
     const sortedRefundRules = [...rawRefundRules].sort(
       (a, b) =>
@@ -333,8 +354,8 @@ export default function ManagerBookingDetailPage() {
       Array.isArray(parsedPolicy?.lateCheckoutRules) && parsedPolicy.lateCheckoutRules.length > 0
         ? parsedPolicy.lateCheckoutRules
         : Array.isArray(stay?.lateCheckoutRules)
-        ? stay.lateCheckoutRules
-        : [];
+          ? stay.lateCheckoutRules
+          : [];
 
     const sortedLateCheckoutRules = [...rawLateCheckoutRules].sort((a, b) => {
       const aMax = a?.maxOverdueMinutes ?? a?.max_overdue_minutes;
@@ -455,22 +476,49 @@ export default function ManagerBookingDetailPage() {
     payment.paymentType === 'DEPOSIT' && payment.status === 'CONFIRMED' ? sum + Number(payment.amount || 0) : sum, 0);
   const remainingDepositAmount = Math.max(0, Number(booking?.depositAmount || 0) - confirmedDepositAmount);
   const hasConfirmedDeposit = confirmedDepositAmount > 0 || Number(booking?.paidAmount || 0) > 0 || booking?.status === 'CONFIRMED';
-  const totalServicesPrice = (booking?.services || [])
+
+  const allServices = booking?.services || [];
+  const registeredServices = allServices.filter((s) => s.status === 'REGISTERED');
+  const usedServices = allServices.filter((s) => s.status === 'USED');
+  const cancelledServices = allServices.filter((s) => s.status === 'CANCELLED');
+  const activeServicesCount = registeredServices.length + usedServices.length;
+  const totalServicesPrice = allServices
     .filter((s) => s.status !== 'CANCELLED')
     .reduce((sum, s) => sum + Number(s.totalPrice || 0), 0);
   const totalRoomsCapacity = (booking?.rooms || []).reduce((sum, r) => sum + Number(r.maxGuests || 0), 0);
 
-  const getTodayStr = () => {
-    const d = new Date();
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
-  const todayStr = getTodayStr();
+  const effectiveRoomTotal = Number(balance?.roomTotalPrice ?? booking?.roomTotalPrice ?? 0);
+  const effectiveServiceTotal = Number(balance?.serviceTotalPrice ?? totalServicesPrice ?? 0);
+  const effectiveLateFee = Number(balance?.lateCheckoutFee ?? booking?.lateCheckoutFee ?? 0);
+  const effectivePaidAmount = Number(balance?.paidAmount ?? booking?.paidAmount ?? 0);
+  const effectiveRefundedAmount = Number(balance?.refundedAmount ?? 0);
+  const effectiveOutstandingAmount = Number(balance?.outstandingAmount ?? booking?.outstandingAmount ?? 0);
+  const effectiveGrandTotal = effectiveRoomTotal + effectiveServiceTotal + effectiveLateFee;
 
-  const now = new Date();
-  const currentDateTimeStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  // Các khoản chờ Manager thao tác ngay (để gắn nút hành động trực tiếp trên thanh đầu trang & badge tab Folio)
+  const reviewableDepositPayment = (booking?.payments || []).find(
+    (p) =>
+      p.paymentType === 'DEPOSIT' &&
+      !isOnlinePaymentMethod(p.paymentMethod) &&
+      p.status === 'PENDING' &&
+      booking?.status === 'PENDING_APPROVAL'
+  );
+  const pendingRefundPayment = (booking?.payments || []).find(
+    (p) => p.paymentType === 'REFUND' && p.status === 'PENDING'
+  );
+  const folioPendingCount = (reviewableDepositPayment ? 1 : 0) + (pendingRefundPayment ? 1 : 0);
+  const canRecordDirectDeposit = Boolean(
+    booking?.source === 'MANAGER' &&
+    booking?.status === 'PENDING_DEPOSIT' &&
+    remainingDepositAmount > 0
+  );
+  const canManageServices = Boolean(
+    booking && !['CANCELLED', 'CHECKED_OUT', 'EXPIRED'].includes(booking.status)
+  );
+
+  const now = nowDate;
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const currentDateTimeStr = `${todayStr}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
   const checkInStartStr = booking?.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
   const stayEndStr = booking?.checkOutDate
@@ -503,11 +551,11 @@ export default function ManagerBookingDetailPage() {
 
   const canAdjustBooking = Boolean(
     booking?.source === 'MANAGER' &&
-      (booking.status === 'PENDING_APPROVAL' ||
-        (booking.status === 'PENDING_DEPOSIT' &&
-          (!booking.holdExpiresAt || new Date(booking.holdExpiresAt).getTime() > now.getTime())) ||
-        (booking.status === 'CONFIRMED' &&
-          daysUntilCheckIn >= (effectivePolicy.adjustMinDaysBefore ?? 3)))
+    (booking.status === 'PENDING_APPROVAL' ||
+      (booking.status === 'PENDING_DEPOSIT' &&
+        (!booking.holdExpiresAt || new Date(booking.holdExpiresAt).getTime() > now.getTime())) ||
+      (booking.status === 'CONFIRMED' &&
+        daysUntilCheckIn >= (effectivePolicy.adjustMinDaysBefore ?? 3)))
   );
 
   const isCheckOutExpired = Boolean(stayEndStr && currentDateTimeStr > stayEndStr);
@@ -779,108 +827,235 @@ export default function ManagerBookingDetailPage() {
     );
   }
 
+  const openDirectDepositModal = () => {
+    setDirectDepositAmount(String(remainingDepositAmount));
+    setDirectDepositMethod('CASH');
+    setDirectDepositRefCode('');
+    setDirectDepositNote('');
+    setDirectDepositError('');
+    setIsDirectDepositOpen(true);
+  };
+
+  const openReviewDepositModal = (payment) => {
+    if (!payment) return;
+    setDepositReviewError('');
+    setDepositReviewReason('');
+    setReviewingDeposit(payment);
+  };
+
+  const openConfirmRefundModal = (payment) => {
+    if (!payment) return;
+    setRefundReferenceCode(payment.referenceCode || '');
+    setRefundNote('');
+    setRefundFallbackMethod('BANK_TRANSFER');
+    setRefundConfirmError('');
+    setConfirmingRefund(payment);
+  };
+
+  const openCancelBookingModal = () => {
+    setCancelError('');
+    setSelectedCancelReason('');
+    setOtherCancelReason('');
+    setCancelBankName('');
+    setCancelBankAccountNumber('');
+    setCancelBankAccountHolder('');
+    setIsCancelOpen(true);
+  };
+
+  const folioTabs = [
+    {
+      id: 'overview',
+      label: 'Tổng quan & Phòng',
+      icon: DoorOpen,
+      badge: booking.rooms?.length || 0,
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'services',
+      label: 'Dịch vụ',
+      icon: Sparkles,
+      badge: activeServicesCount > 0 ? activeServicesCount : allServices.length,
+      badgeTone: registeredServices.length > 0 ? 'info' : 'neutral',
+    },
+    {
+      id: 'folio',
+      label: 'Thanh toán & Công nợ',
+      icon: Wallet,
+      badge: folioPendingCount > 0 ? folioPendingCount : null,
+      badgeTone: 'urgent',
+    },
+    {
+      id: 'policies',
+      label: 'Chính sách áp dụng',
+      icon: ShieldCheck,
+      badge: null,
+      badgeTone: 'neutral',
+    },
+  ];
+
   return (
-    <div className="w-full space-y-6 pb-12">
-      {/* Top Breadcrumb & Action bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="w-full space-y-5 pb-12">
+      {/* Thanh điều hướng & thao tác nhanh gọn đầu trang theo trạng thái đơn */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <Link
           to="/manager/bookings"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--color-muted)] hover:text-[var(--color-ink)] transition-colors self-start"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Danh sách đơn đặt phòng</span>
         </Link>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Hành động chính theo đúng trạng thái đơn */}
+          {booking.status === 'PENDING_DEPOSIT' && canRecordDirectDeposit && (
+            <button
+              type="button"
+              onClick={openDirectDepositModal}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] transition-colors shadow-xs cursor-pointer"
+            >
+              <CreditCard className="h-4 w-4" />
+              <span>Ghi nhận đặt cọc</span>
+            </button>
+          )}
+
+          {booking.status === 'PENDING_APPROVAL' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (reviewableDepositPayment) {
+                  openReviewDepositModal(reviewableDepositPayment);
+                } else {
+                  setActiveTab('folio');
+                }
+              }}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] transition-colors shadow-xs cursor-pointer"
+            >
+              <UserCheck className="h-4 w-4" />
+              <span>Đối chiếu & Duyệt cọc</span>
+            </button>
+          )}
+
           {booking.status === 'CONFIRMED' && (
             canCheckIn ? (
               <button
                 type="button"
                 onClick={handleOpenCheckInModal}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 active:scale-[0.98] transition-all shadow-xs cursor-pointer"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-4 text-sm font-semibold text-white hover:brightness-95 transition-all shadow-xs cursor-pointer"
               >
                 <LogIn className="h-4 w-4" />
-                <span>{isLateCheckIn ? 'Check-in nhận phòng (muộn)' : 'Check-in nhận phòng'}</span>
+                <span>{isLateCheckIn ? 'Check-in (muộn)' : 'Check-in nhận phòng'}</span>
               </button>
             ) : isCheckInTooEarly ? (
               <div
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] px-3.5 text-xs font-semibold text-[var(--color-body)]"
                 title={
                   isBeforeCheckInDate
                     ? `Chưa đến ngày nhận phòng (từ ${CHECK_IN_TIME} ngày ${formatDate(booking.checkInDate)})`
                     : `Chưa đến giờ nhận phòng hôm nay (từ ${CHECK_IN_TIME})`
                 }
               >
-                <Clock className="h-4 w-4 text-sky-600" />
+                <Clock className="h-4 w-4 text-[var(--color-muted)] shrink-0" />
                 <span>
                   {isBeforeCheckInDate
                     ? `Nhận phòng từ ${CHECK_IN_TIME} · ${formatDate(booking.checkInDate)}`
-                    : `Chờ giờ nhận phòng (từ ${CHECK_IN_TIME} hôm nay)`}
+                    : `Chờ giờ nhận phòng (${CHECK_IN_TIME})`}
                 </span>
               </div>
             ) : isCheckInExpired ? (
               <div
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-danger)]/25 bg-[var(--color-danger-soft)] px-3.5 text-xs font-semibold text-[var(--color-danger)]"
                 title={`Đã kết thúc kỳ lưu trú (ngày trả phòng: ${formatDate(booking.checkOutDate)})`}
               >
-                <AlertCircle className="h-4 w-4 text-rose-600" />
+                <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>Đã kết thúc kỳ lưu trú</span>
               </div>
             ) : null
           )}
-          {booking.status === 'CHECKED_IN' && (
-            <button
-              type="button"
-              onClick={() => setExtendModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 transition-colors shadow-xs cursor-pointer"
-            >
-              <CalendarPlus className="h-4 w-4" />
-              <span>Gia hạn lưu trú</span>
-            </button>
-          )}
+
           {booking.status === 'CHECKED_IN' && canCheckOut && (
             <Link
               to={`/manager/bookings/${booking.id}/check-out`}
               state={{ booking }}
-              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold text-white active:scale-[0.98] transition-all shadow-xs ${
-                isCheckOutExpired
-                  ? 'bg-amber-600 hover:bg-amber-700'
-                  : 'bg-indigo-600 hover:bg-indigo-700'
-              }`}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition-all shadow-xs ${isCheckOutExpired
+                  ? 'bg-[var(--color-warning)] hover:brightness-95'
+                  : 'bg-[var(--color-ink)] hover:bg-black'
+                }`}
             >
               <LogOut className="h-4 w-4" />
-              <span>{isCheckOutExpired ? 'Check-out trả phòng (muộn)' : 'Check-out trả phòng'}</span>
+              <span>{isCheckOutExpired ? 'Check-out (muộn)' : 'Check-out & Quyết toán'}</span>
             </Link>
           )}
-          {(booking.status === 'PENDING_DEPOSIT' || booking.status === 'CONFIRMED') && (
+
+          {booking.status === 'CHECKED_IN' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setExtendModalOpen(true)}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] transition-colors cursor-pointer"
+              >
+                <CalendarPlus className="h-4 w-4 text-[var(--color-muted)]" />
+                <span>Gia hạn</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenBookServiceModal}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] transition-colors cursor-pointer"
+              >
+                <Plus className="h-4 w-4 text-[var(--color-primary)]" />
+                <span>Đặt dịch vụ</span>
+              </button>
+            </>
+          )}
+
+          {booking.status === 'CANCELLED' && pendingRefundPayment && (
             <button
               type="button"
-              onClick={() => {
-                setCancelError('');
-                setSelectedCancelReason('');
-                setOtherCancelReason('');
-                setCancelBankName('');
-                setCancelBankAccountNumber('');
-                setCancelBankAccountHolder('');
-                setIsCancelOpen(true);
-              }}
-              className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 transition-colors shadow-xs"
+              onClick={() => openConfirmRefundModal(pendingRefundPayment)}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-danger)] px-4 text-sm font-semibold text-white hover:brightness-95 transition-all shadow-xs cursor-pointer"
             >
-              <XCircle className="h-4 w-4" />
-              <span>Hủy booking</span>
+              <CheckCircle2 className="h-4 w-4" />
+              <span>Xác nhận hoàn tiền</span>
             </button>
           )}
+
+          {/* Hành động thứ cấp: Điều chỉnh / Hủy */}
           {canAdjustBooking && (
             <Link
               to={`/manager/bookings/${booking.id}/adjust`}
               state={{ booking }}
-              className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary-soft)] border border-[var(--color-primary-disabled)] px-3.5 py-2 text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-white transition-colors shadow-xs"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] transition-colors"
               title="Điều chỉnh thời gian, số khách hoặc phòng đặt"
             >
-              <Edit3 className="h-4 w-4" />
-              <span>Điều chỉnh đơn</span>
+              <Edit3 className="h-4 w-4 text-[var(--color-muted)]" />
+              <span>Điều chỉnh</span>
             </Link>
           )}
+
+          {(booking.status === 'PENDING_DEPOSIT' || booking.status === 'CONFIRMED') && (
+            <button
+              type="button"
+              onClick={openCancelBookingModal}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-danger)]/30 bg-white px-3.5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] transition-colors cursor-pointer"
+            >
+              <XCircle className="h-4 w-4" />
+              <span>Hủy đơn</span>
+            </button>
+          )}
+
+          {/* Nút In hóa đơn / Phiếu quyết toán A4 & A5 */}
+          <button
+            type="button"
+            onClick={() => setInvoiceModalOpen(true)}
+            className={
+              booking.status === 'CHECKED_OUT'
+                ? 'inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] shadow-xs transition-colors cursor-pointer'
+                : 'inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] transition-colors cursor-pointer'
+            }
+            title="Xem trước và in hóa đơn / phiếu quyết toán khổ A4"
+          >
+            <Printer className={`h-4 w-4 ${booking.status === 'CHECKED_OUT' ? 'text-white' : 'text-[var(--color-muted)]'}`} />
+            <span>{booking.status === 'CHECKED_OUT' ? 'In hóa đơn / Quyết toán' : 'In phiếu'}</span>
+          </button>
 
           <button
             type="button"
@@ -888,1012 +1063,328 @@ export default function ManagerBookingDetailPage() {
               setLoading(true);
               setReloadKey((k) => k + 1);
             }}
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2 text-sm font-semibold text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] transition-colors shadow-xs"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--color-border)] bg-white text-[var(--color-muted)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
             title="Làm mới dữ liệu"
+            aria-label="Làm mới dữ liệu"
           >
-            <RefreshCw className="h-4 w-4 text-[var(--color-muted)]" />
-            <span>Làm mới</span>
+            <RefreshCw className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* Main Booking Header Card */}
-      <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-7 shadow-xs space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[var(--color-border)] pb-5">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-3 flex-wrap">
-              <span className="font-mono text-2xl sm:text-3xl font-extrabold text-[var(--color-ink)]">
+      {/* Header Folio gọn (Thông tin nhận diện đơn + 4 chỉ số công nợ nhanh) */}
+      <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-[var(--shadow-1)] space-y-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between border-b border-[var(--color-border)] pb-4">
+          <div className="space-y-2 min-w-0">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="font-mono text-2xl font-bold tracking-tight text-[var(--color-ink)]">
                 #{booking.code}
-              </span>
+              </h1>
 
               <button
                 type="button"
                 onClick={() => handleCopy(booking.code, 'code')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-surface-soft)] border border-[var(--color-border)] px-2.5 py-1 text-sm font-medium text-[var(--color-body)] hover:text-[var(--color-ink)] transition-colors"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-surface-soft)] border border-[var(--color-border)] px-2.5 py-1 text-xs font-semibold text-[var(--color-body)] hover:text-[var(--color-ink)] transition-colors cursor-pointer"
                 title="Sao chép mã đơn"
               >
                 {copiedKey === 'code' ? (
                   <>
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    <span className="text-emerald-600 font-semibold">Đã chép</span>
+                    <Check className="h-3.5 w-3.5 text-[var(--color-success)]" />
+                    <span className="text-[var(--color-success)]">Đã chép</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-4 w-4 text-[var(--color-muted)]" />
+                    <Copy className="h-3.5 w-3.5 text-[var(--color-muted)]" />
                     <span>Chép mã</span>
                   </>
                 )}
               </button>
 
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs sm:text-sm font-semibold ${booking.source === 'MANAGER'
-                  ? 'bg-[var(--color-surface-soft)] text-[var(--color-body)] border border-[var(--color-border)]'
-                  : 'bg-[var(--color-surface-soft)] text-[var(--color-body)] border border-[var(--color-border)]'
-                  }`}
+              <StatusBadge type="booking" status={booking.status} />
+
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-surface-soft)] border border-[var(--color-border)] px-2.5 py-1 text-xs font-medium text-[var(--color-body)]">
+                <Tag className="h-3 w-3 text-[var(--color-muted)]" />
+                <span>{booking.source === 'MANAGER' ? 'Quản lý đặt hộ' : 'Khách tự đặt'}</span>
+              </span>
+
+              {booking.status === 'PENDING_DEPOSIT' && booking.holdExpiresAt && (
+                <HoldCountdown expiresAt={booking.holdExpiresAt} variant="pill" />
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[var(--color-muted)]">
+              <span>
+                Khách: <strong className="font-semibold text-[var(--color-ink)]">{booking.contactName}</strong>
+              </span>
+              <a
+                href={`tel:${booking.contactPhone}`}
+                className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-[var(--color-primary)] hover:underline"
               >
-                <Tag className="h-3.5 w-3.5" />
-                <span>{booking.source === 'MANAGER' ? 'Quản lý đặt hộ' : 'Khách tự đặt trực tuyến'}</span>
+                <Phone className="h-3.5 w-3.5" />
+                <span>{booking.contactPhone}</span>
+              </a>
+              <span className="hidden sm:inline text-[var(--color-border-strong)]">·</span>
+              <span>
+                Cơ sở: <strong className="font-semibold text-[var(--color-ink)]">{booking.homestayName || `Homestay #${booking.homestayId}`}</strong>
               </span>
             </div>
-
-            <p className="text-sm sm:text-base text-[var(--color-muted)]">
-              Cơ sở: <strong className="text-[var(--color-ink)] font-semibold">{booking.homestayName || `Homestay #${booking.homestayId}`}</strong> • Khởi tạo lúc: {formatDateTime(booking.createdAt)}
-            </p>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            <StatusBadge type="booking" status={booking.status} />
+          <div className="text-left sm:text-right text-xs sm:text-sm text-[var(--color-muted)] shrink-0 space-y-0.5">
+            <div className="tabular-nums">Tạo lúc {formatDateTime(booking.createdAt)}</div>
+            {booking.rooms?.length > 0 && (
+              <div className="font-medium text-[var(--color-body)] truncate max-w-xs">
+                {booking.rooms.map((r) => r.roomName || `Phòng #${r.roomId}`).join(', ')}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Quick summary strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-1">
-          <div className="rounded-xl bg-[var(--color-surface-soft)] p-4 space-y-1">
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block font-medium">Thời gian lưu trú</span>
-            <strong className="text-lg sm:text-xl font-bold text-[var(--color-ink)] block">
+        {/* 4 thẻ KPI Folio đồng bộ */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="rounded-xl bg-[var(--color-surface-soft)]/70 border border-[var(--color-border)] px-4 py-3.5">
+            <span className="text-xs font-medium text-[var(--color-muted)] block">Lịch trình lưu trú</span>
+            <strong className="text-lg sm:text-xl font-bold tracking-tight text-[var(--color-ink)] block mt-1">
               {nights} đêm
             </strong>
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block">
-              {formatDate(booking.checkInDate)} – {formatDate(booking.checkOutDate)}
+            <span className="text-xs sm:text-sm tabular-nums text-[var(--color-body)] block mt-0.5">
+              {formatDate(booking.checkInDate)} → {formatDate(booking.checkOutDate)}
             </span>
           </div>
 
-          <div className="rounded-xl bg-[var(--color-surface-soft)] p-4 space-y-1">
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block font-medium">Số khách</span>
-            <strong className="text-lg sm:text-xl font-bold text-[var(--color-ink)] block">
-              {booking.guestCount} khách
+          <div className="rounded-xl bg-[var(--color-surface-soft)]/70 border border-[var(--color-border)] px-4 py-3.5">
+            <span className="text-xs font-medium text-[var(--color-muted)] block">Khách & Phòng</span>
+            <strong className="text-lg sm:text-xl font-bold tracking-tight text-[var(--color-ink)] block mt-1">
+              {booking.guestCount} khách · {booking.rooms?.length || 0} phòng
             </strong>
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block">
-              {booking.rooms?.length || 0} phòng đặt
+            <span className="text-xs sm:text-sm text-[var(--color-body)] block mt-0.5">
+              {activeServicesCount > 0 ? `${activeServicesCount} dịch vụ đi kèm` : 'Chưa kèm dịch vụ'}
             </span>
           </div>
 
-          <div className="rounded-xl bg-[var(--color-surface-soft)] p-4 space-y-1">
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block font-medium">Tổng tiền phòng</span>
-            <strong className="text-lg sm:text-xl font-bold text-[var(--color-ink)] block">
-              {formatVnd(booking.roomTotalPrice)}
+          <div className="rounded-xl bg-[var(--color-surface-soft)]/70 border border-[var(--color-border)] px-4 py-3.5">
+            <span className="text-xs font-medium text-[var(--color-muted)] block">Tổng hóa đơn (Folio)</span>
+            <strong className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[var(--color-ink)] block mt-1">
+              {formatVnd(effectiveGrandTotal)}
             </strong>
-            <span className="text-xs sm:text-sm text-[var(--color-primary)] font-semibold block">
-              Cọc: {formatVnd(booking.depositAmount)}
+            <span className="text-xs sm:text-sm text-[var(--color-body)] block mt-0.5">
+              Cọc quy định:{' '}
+              <strong className="font-semibold tabular-nums text-[var(--color-primary)]">
+                {formatVnd(booking.depositAmount)}
+              </strong>
             </span>
           </div>
 
-          <div className="rounded-xl bg-[var(--color-surface-soft)] p-4 space-y-1">
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block font-medium">Còn phải thu</span>
-            <strong className="text-lg sm:text-xl font-bold text-amber-600 block">
-              {formatVnd(booking.outstandingAmount)}
-            </strong>
-            <span className="text-xs sm:text-sm text-[var(--color-muted)] block">
-              Đã thu: {formatVnd(booking.paidAmount)}
+          <div className="rounded-xl bg-[var(--color-surface-soft)]/70 border border-[var(--color-border)] px-4 py-3.5">
+            <span className="text-xs font-medium text-[var(--color-muted)] block">
+              {balance?.refundPendingAmount > 0 ? 'Tiền hoàn chờ chi' : 'Còn phải thu'}
+            </span>
+            {balance?.refundPendingAmount > 0 ? (
+              <strong className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[var(--color-danger)] block mt-1">
+                {formatVnd(balance.refundPendingAmount)}
+              </strong>
+            ) : booking.status === 'CANCELLED' || booking.status === 'EXPIRED' ? (
+              <strong className="text-lg sm:text-xl font-bold tracking-tight tabular-nums text-[var(--color-muted)] block mt-1">
+                0 ₫
+              </strong>
+            ) : (
+              <strong
+                className={`text-lg sm:text-xl font-bold tracking-tight tabular-nums block mt-1 ${effectiveOutstandingAmount > 0
+                    ? 'text-[var(--color-warning)]'
+                    : 'text-[var(--color-success)]'
+                  }`}
+              >
+                {effectiveOutstandingAmount > 0 ? formatVnd(effectiveOutstandingAmount) : '0 ₫ · Đủ'}
+              </strong>
+            )}
+            <span className="text-xs sm:text-sm text-[var(--color-body)] block mt-0.5">
+              Đã thu:{' '}
+              <strong className="font-semibold tabular-nums text-[var(--color-success)]">
+                {formatVnd(effectivePaidAmount)}
+              </strong>
             </span>
           </div>
         </div>
+
+        {/* Dải thông báo nghiệp vụ gọn (dùng màu token mềm, chỉ hiện khi cần xử lý ngay) */}
+        {reviewableDepositPayment && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-primary)]/20 bg-[var(--color-primary-soft)] px-4 py-3 text-sm text-[var(--color-ink)]">
+            <div className="flex items-center gap-2.5">
+              <UserCheck className="h-4.5 w-4.5 text-[var(--color-primary)] shrink-0" />
+              <span>
+                Khách đã gửi chứng từ chuyển khoản cọc{' '}
+                <strong className="font-bold tabular-nums">
+                  {formatVnd(reviewableDepositPayment.amount)}
+                </strong>{' '}
+                — đang chờ đối chiếu để xác nhận đơn.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => openReviewDepositModal(reviewableDepositPayment)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] cursor-pointer shrink-0"
+            >
+              <span>Đối chiếu ngay</span>
+            </button>
+          </div>
+        )}
+
+        {booking.status === 'CHECKED_IN' && isCheckOutExpired && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-warning)]/25 bg-[var(--color-warning-soft)] px-4 py-3 text-sm text-[var(--color-ink)]">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="h-4.5 w-4.5 text-[var(--color-warning)] shrink-0" />
+              <span>
+                Đã quá hạn trả phòng (<strong>{effectivePolicy.checkOutDeadline || CHECK_OUT_DEADLINE}</strong> ngày{' '}
+                <strong>{formatDate(booking.checkOutDate)}</strong>). Tiến hành Check-out để quyết toán và giải phóng phòng.
+              </span>
+            </div>
+            {canCheckOut && (
+              <Link
+                to={`/manager/bookings/${booking.id}/check-out`}
+                state={{ booking }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-warning)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:brightness-95 shrink-0"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Check-out muộn</span>
+              </Link>
+            )}
+          </div>
+        )}
+
+        {pendingRefundPayment && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-danger)]/25 bg-[var(--color-danger-soft)] px-4 py-3 text-sm text-[var(--color-ink)]">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="h-4.5 w-4.5 text-[var(--color-danger)] shrink-0" />
+              <span>
+                Có khoản hoàn tiền{' '}
+                <strong className="font-bold tabular-nums text-[var(--color-danger)]">
+                  {formatVnd(pendingRefundPayment.amount)}
+                </strong>{' '}
+                đang chờ xác nhận đã chi trả cho khách.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => openConfirmRefundModal(pendingRefundPayment)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-danger)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:brightness-95 cursor-pointer shrink-0"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>Xác nhận hoàn tiền</span>
+            </button>
+          </div>
+        )}
+
+        {booking.status === 'CONFIRMED' && canCheckIn && isLateCheckIn && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-success)]/25 bg-[var(--color-success-soft)] px-4 py-3 text-sm text-[var(--color-ink)]">
+            <div className="flex items-center gap-2.5">
+              <Clock className="h-4.5 w-4.5 text-[var(--color-success)] shrink-0" />
+              <span>
+                Khách nhận phòng muộn hơn ngày bắt đầu ({formatDate(booking.checkInDate)}) — tiền phòng vẫn tính trọn gói{' '}
+                <strong>{nights} đêm</strong> theo cam kết giữ phòng.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenCheckInModal}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:brightness-95 cursor-pointer shrink-0"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>Check-in ngay</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Two Column Grid */}
-      <div className="grid grid-cols-1 2xl:grid-cols-12 gap-6 items-start">
-        {/* Left Column (8 cols): Customer Info, Rooms & Nightly Breakdown, Notes */}
-        <div className="2xl:col-span-8 space-y-6">
-          {/* Card: Thông tin khách hàng */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-4">
-              <h3 className="text-base font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-2">
-                <User className="h-5 w-5 text-[var(--color-primary)]" />
-                <span>Thông tin khách hàng & Liên hệ</span>
-              </h3>
-
-              {booking.customerId ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs sm:text-sm font-semibold text-emerald-700">
-                  <UserCheck className="h-4 w-4" />
-                  <span>Đã đăng ký tài khoản (#{booking.customerId})</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-gray-100 border border-gray-200 px-3 py-1 text-xs sm:text-sm font-medium text-gray-600">
-                  <span>Khách vãng lai / chưa có tài khoản</span>
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="space-y-1">
-                <span className="text-xs sm:text-sm text-[var(--color-muted)] font-medium block">Họ và tên khách liên hệ</span>
-                <span className="font-bold text-base sm:text-lg text-[var(--color-ink)] block">{booking.contactName}</span>
-              </div>
-
-              <div className="space-y-1">
-                <span className="text-xs sm:text-sm text-[var(--color-muted)] font-medium block">Số điện thoại liên hệ</span>
-                <a
-                  href={`tel:${booking.contactPhone}`}
-                  className="font-mono font-bold text-base sm:text-lg text-[var(--color-primary)] hover:underline inline-flex items-center gap-2"
-                >
-                  <Phone className="h-4 w-4" />
-                  <span>{booking.contactPhone}</span>
-                </a>
-              </div>
-
-              <div className="space-y-1">
-                <span className="text-xs sm:text-sm text-[var(--color-muted)] font-medium block">Email liên hệ</span>
-                {booking.contactEmail ? (
-                  <a
-                    href={`mailto:${booking.contactEmail}`}
-                    className="text-sm sm:text-base text-[var(--color-body)] font-medium hover:text-[var(--color-primary)] hover:underline inline-flex items-center gap-2 truncate max-w-full"
-                  >
-                    <Mail className="h-4 w-4 shrink-0 text-[var(--color-muted)]" />
-                    <span className="truncate">{booking.contactEmail}</span>
-                  </a>
-                ) : (
-                  <span className="text-sm sm:text-base text-[var(--color-muted)] italic">Không cung cấp</span>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <span className="text-xs sm:text-sm text-[var(--color-muted)] font-medium block">Người tạo đơn</span>
-                <span className="text-sm sm:text-base font-semibold text-[var(--color-body)] block">
-                  {booking.createdByName || (booking.source === 'MANAGER' ? 'Quản lý cơ sở' : 'Khách hàng')} (ID: #{booking.createdBy})
-                </span>
-              </div>
-            </div>
-
-            {/* Registered customer account details if available */}
-            {booking.customerId && (booking.customerFullName || booking.customerPhone || booking.customerEmail) && (
-              <div className="mt-3 rounded-xl bg-gray-50 border border-gray-200 p-4 text-sm text-[var(--color-body)] space-y-2">
-                <span className="font-bold text-sm sm:text-base text-[var(--color-ink)] block">
-                  Chi tiết tài khoản hệ thống của khách:
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs sm:text-sm">
-                  <div>Tên tài khoản: <strong className="text-[var(--color-ink)]">{booking.customerFullName || '—'}</strong></div>
-                  <div>SĐT đăng ký: <strong className="font-mono text-[var(--color-ink)]">{booking.customerPhone || '—'}</strong></div>
-                  <div>Email đăng ký: <strong className="text-[var(--color-ink)]">{booking.customerEmail || '—'}</strong></div>
-                </div>
-              </div>
-            )}
-
-            {/* Note */}
-            {booking.note && (
-              <div className="border-t border-[var(--color-border)] pt-4">
-                <span className="font-semibold text-sm sm:text-base text-[var(--color-muted)] block mb-1.5">Ghi chú đơn đặt phòng:</span>
-                <p className="rounded-xl bg-amber-50/70 border border-amber-200/80 p-3.5 text-sm sm:text-base text-amber-900 leading-relaxed italic">
-                  "{booking.note}"
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Card: Danh sách phòng & Bảng kê chi tiết từng đêm */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-4">
-              <h3 className="text-base font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-2">
-                <DoorOpen className="h-5 w-5 text-[var(--color-primary)]" />
-                <span>Danh sách phòng ({booking.rooms?.length || 0} phòng) & Bảng kê từng đêm</span>
-              </h3>
-            </div>
-
-            <div className="space-y-4">
-              {booking.rooms && booking.rooms.length > 0 ? (
-                booking.rooms.map((room) => (
-                  <div
-                    key={room.roomId}
-                    className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]/50 p-4 sm:p-5 space-y-4"
-                  >
-                    {/* Room Info Header */}
-                    <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div className="flex items-center gap-3.5">
-                        {room.coverImageUrl ? (
-                          <img
-                            src={fileUrl(room.coverImageUrl)}
-                            alt={room.roomName}
-                            className="h-14 w-20 sm:h-16 sm:w-24 rounded-lg object-cover border border-[var(--color-border)] shrink-0"
-                          />
-                        ) : (
-                          <div className="h-14 w-20 sm:h-16 sm:w-24 rounded-lg bg-[var(--color-surface-soft)] border border-[var(--color-border)] grid place-items-center shrink-0">
-                            <DoorOpen className="h-6 w-6 text-[var(--color-muted)]" />
-                          </div>
-                        )}
-                        <div>
-                          <h4 className="font-bold text-base sm:text-lg text-[var(--color-ink)]">
-                            {room.roomName || room.name}
-                          </h4>
-                          <p className="text-xs sm:text-sm text-[var(--color-muted)] mt-0.5">
-                            {room.roomTypeName ? `${room.roomTypeName} • ` : ''}Sức chứa tối đa: <span className="font-semibold text-[var(--color-ink)]">{room.maxGuests || 2} khách</span>
-                          </p>
-                        </div>
-                      </div>
-
-                      <Link
-                        to={`/manager/rooms/${room.roomId}`}
-                        className="text-xs sm:text-sm font-semibold text-[var(--color-primary)] hover:underline"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Xem phòng →
-                      </Link>
-                    </div>
-
-                    {/* Nightly price breakdown table */}
-                    {room.nights && room.nights.length > 0 && (
-                      <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-                        <table className="w-full text-left text-sm">
-                          <thead className="bg-gray-50 border-b border-[var(--color-border)] text-[var(--color-ink)] font-bold text-xs sm:text-sm">
-                            <tr>
-                              <th className="px-4 py-2.5">Đêm lưu trú</th>
-                              <th className="px-4 py-2.5">Quy tắc giá áp dụng</th>
-                              <th className="px-4 py-2.5 text-right">Giá đêm</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[var(--color-border)]">
-                            {room.nights.map((night, idx) => (
-                              <tr key={idx} className="hover:bg-gray-50/50">
-                                <td className="px-4 py-2.5 font-medium text-sm sm:text-base text-[var(--color-ink)]">
-                                  {formatDate(night.stayDate)}
-                                </td>
-                                <td className="px-4 py-2.5 text-[var(--color-body)]">
-                                  <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-surface-soft)] px-2.5 py-1 text-xs sm:text-sm font-mono text-[var(--color-ink)] border border-[var(--color-border)]">
-                                    <Tag className="h-3 w-3 text-[var(--color-muted)]" />
-                                    <span>{night.appliedRuleName || 'BASE'}</span>
-                                  </span>
-                                </td>
-                                <td className="px-4 py-2.5 text-right font-bold text-sm sm:text-base text-[var(--color-ink)] font-mono">
-                                  {formatVnd(night.nightlyPrice)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <p className="text-sm text-[var(--color-muted)] italic p-4 text-center">
-                  Không tìm thấy chi tiết phòng cho đơn này.
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Card: Dịch vụ đã đăng ký theo đơn */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-4 flex-wrap gap-2">
-              <h3 className="text-base font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-[var(--color-primary)]" />
-                <span>Dịch vụ đã đăng ký ({booking.services?.length || 0} dịch vụ)</span>
-              </h3>
-              {booking.status !== 'CANCELLED' && booking.status !== 'CHECKED_OUT' && (
-                <button
-                  type="button"
-                  onClick={handleOpenBookServiceModal}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity shadow-xs cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Đặt dịch vụ hộ khách</span>
-                </button>
-              )}
-            </div>
-
-            {booking.services && booking.services.length > 0 ? (
-              <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-white">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-gray-50 border-b border-[var(--color-border)] text-[var(--color-ink)] font-bold text-xs">
-                      <tr>
-                        <th className="px-2.5 py-2 whitespace-nowrap">Dịch vụ</th>
-                        <th className="px-2 py-2 whitespace-nowrap">Phòng</th>
-                        <th className="px-2 py-2 whitespace-nowrap">Ngày phục vụ</th>
-                        <th className="px-2 py-2 text-center whitespace-nowrap">Số lượng</th>
-                        <th className="px-2 py-2 text-right whitespace-nowrap">Đơn giá</th>
-                        <th className="px-2 py-2 text-right whitespace-nowrap">Thành tiền</th>
-                        <th className="px-2 py-2 text-center whitespace-nowrap">Trạng thái</th>
-                        {booking.status !== 'CANCELLED' && booking.status !== 'CHECKED_OUT' && (
-                          <th className="px-2 py-2 text-center whitespace-nowrap">Thao tác</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--color-border)] text-xs">
-                      {booking.services.map((svc) => (
-                        <tr key={svc.id} className="hover:bg-gray-50/50">
-                          <td className="px-2.5 py-1.5 text-[var(--color-ink)] font-medium whitespace-nowrap">
-                            <span className="font-semibold text-xs whitespace-nowrap">{svc.serviceName}</span>
-                            {svc.note && (
-                              <span className="ml-1 text-[11px] text-[var(--color-muted)] italic font-normal" title={svc.note}>
-                                ({svc.note})
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-2 py-1.5 text-[var(--color-body)] whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-surface-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--color-ink)] border border-[var(--color-border)]">
-                              <DoorOpen className="h-3 w-3 text-[var(--color-muted)] shrink-0" />
-                              <span>{svc.roomName || `Phòng #${svc.roomId}`}</span>
-                            </span>
-                          </td>
-                          <td className="px-2 py-1.5 text-[var(--color-muted)] whitespace-nowrap text-xs">
-                            {svc.serviceDate ? formatDate(svc.serviceDate) : 'Trong kỳ lưu trú'}
-                          </td>
-                          <td className="px-2 py-1.5 text-center font-bold text-[var(--color-ink)] font-mono whitespace-nowrap text-xs">
-                            {svc.quantity} {svc.unit || ''}
-                          </td>
-                          <td className="px-2 py-1.5 text-right text-[var(--color-muted)] font-mono whitespace-nowrap text-xs">
-                            {formatVnd(svc.unitPrice)}
-                          </td>
-                          <td className="px-2 py-1.5 text-right font-bold text-[var(--color-primary)] font-mono whitespace-nowrap text-xs">
-                            {formatVnd(svc.totalPrice)}
-                          </td>
-                          <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              svc.status === 'USED'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : svc.status === 'CANCELLED'
-                                ? 'bg-gray-100 text-gray-600 line-through'
-                                : 'bg-blue-100 text-blue-800'
-                            }`}>
-                              {svc.status === 'USED' ? 'Đã sử dụng' : svc.status === 'CANCELLED' ? 'Đã hủy' : 'Đã đăng ký'}
-                            </span>
-                          </td>
-                          {booking.status !== 'CANCELLED' && booking.status !== 'CHECKED_OUT' && (
-                            <td className="px-2 py-1.5 text-center whitespace-nowrap">
-                              {svc.status === 'REGISTERED' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => { setCancelServiceId(svc.id); setCancelServiceError(''); }}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-lg border border-rose-200 text-rose-700 bg-white hover:bg-rose-50 transition-colors cursor-pointer"
-                                >
-                                  <X className="h-3 w-3" />
-                                  Hủy
-                                </button>
-                              ) : (
-                                <span className="text-xs text-[var(--color-muted)]">—</span>
-                              )}
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-[var(--color-border)] bg-gray-50/50 p-6 text-center text-xs sm:text-sm text-[var(--color-muted)]">
-                Đơn đặt phòng này chưa đăng ký dịch vụ bổ sung nào.
-              </div>
-            )}
-          </div>
-
-          {/* Card: Chính sách áp dụng cho đơn */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-4">
-              <h3 className="text-base font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-[var(--color-primary)]" />
-                <span>Chính sách áp dụng cho đơn</span>
-              </h3>
-              <span className="text-xs text-[var(--color-muted)]">Đơn #{booking.code}</span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs sm:text-sm">
-              {/* 1. Giờ nhận & trả phòng */}
-              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
-                <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
-                  <Clock className="h-4 w-4 text-[var(--color-primary)] shrink-0" />
-                  <span>Giờ nhận & trả phòng</span>
-                </div>
-                <ul className="space-y-1.5 pl-4 list-disc text-[var(--color-body)]">
-                  <li>
-                    Nhận phòng từ <strong className="text-[var(--color-ink)]">{effectivePolicy.checkInTime}</strong>{' '}
-                    ngày <strong className="text-[var(--color-ink)]">{formatDate(booking.checkInDate)}</strong>
-                  </li>
-                  <li>
-                    Trả phòng trước <strong className="text-[var(--color-ink)]">{effectivePolicy.checkOutDeadline}</strong>{' '}
-                    ngày <strong className="text-[var(--color-ink)]">{formatDate(booking.checkOutDate)}</strong>
-                  </li>
-                </ul>
-              </div>
-
-              {/* 2. Đặt cọc & Thanh toán */}
-              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
-                <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
-                  <CreditCard className="h-4 w-4 text-[var(--color-body)] shrink-0" />
-                  <span>Đặt cọc & Thanh toán</span>
-                </div>
-                <ul className="space-y-1.5 pl-4 list-disc text-[var(--color-body)]">
-                  <li>
-                    Tiền đặt cọc: <strong className="text-[var(--color-ink)]">{effectivePolicy.depositPercent}%</strong> tổng tiền phòng
-                  </li>
-                  <li>
-                    Thời hạn giữ phòng / gửi cọc: trong vòng{' '}
-                    <strong className="text-[var(--color-ink)]">{effectivePolicy.holdHours} giờ</strong>
-                  </li>
-                  <li>
-                    Thanh toán còn lại:{' '}
-                    <strong className="text-[var(--color-ink)]">{effectivePolicy.finalPaymentTiming}</strong>
-                  </li>
-                </ul>
-              </div>
-
-              {/* 2b. Biểu phụ thu trả phòng muộn */}
-              {effectivePolicy.lateCheckoutRules.length > 0 && (
-                <div className="md:col-span-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
-                  <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
-                    <Clock className="h-4 w-4 text-amber-600 shrink-0" />
-                    <span>Phụ thu trả phòng muộn (tính theo giá đêm cuối)</span>
-                  </div>
-                  <ul className="space-y-1.5 pl-4 list-disc text-[var(--color-body)]">
-                    {effectivePolicy.lateCheckoutRules.map((rule, idx) => (
-                      <li key={rule.maxOverdueMinutes ?? rule.max_overdue_minutes ?? `late-${idx}`}>
-                        {formatLateCheckoutRuleLine(rule, idx, effectivePolicy.lateCheckoutRules)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* 3. Chính sách hủy & hoàn tiền */}
-              {effectivePolicy.refundRules.length > 0 && (
-                <div className="md:col-span-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
-                  <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
-                    <RefreshCw className="h-4 w-4 text-[var(--color-body)] shrink-0" />
-                    <span>Chính sách hủy & hoàn tiền</span>
-                  </div>
-                  <ul className="space-y-1.5 pl-4 list-disc text-[var(--color-body)]">
-                    {effectivePolicy.refundRules.map((rule, idx) => (
-                      <li key={rule.daysBeforeCheckIn ?? rule.days_before_checkin ?? idx}>
-                        {formatRefundRuleLine(rule, idx, effectivePolicy.refundRules)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* 4. Quy định đặt phòng */}
-              <div className="md:col-span-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
-                <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
-                  <FileText className="h-4 w-4 text-[var(--color-body)] shrink-0" />
-                  <span>Quy định đặt & điều chỉnh phòng</span>
-                </div>
-                <ul className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[var(--color-body)]">
-                  <li>
-                    Số đêm lưu trú:{' '}
-                    <strong className="text-[var(--color-ink)]">
-                      {effectivePolicy.minNights} – {effectivePolicy.maxNights} đêm
-                    </strong>
-                  </li>
-                  <li>
-                    Đặt trước tối đa:{' '}
-                    <strong className="text-[var(--color-ink)]">{effectivePolicy.maxAdvanceDays} ngày</strong>
-                  </li>
-                  <li>
-                    Điều chỉnh đơn:{' '}
-                    <strong className="text-[var(--color-ink)]">
-                      trước ≥ {effectivePolicy.adjustMinDaysBefore} ngày
-                    </strong>
-                  </li>
-                </ul>
-              </div>
-
-              {/* 5. Nội quy lưu trú (nếu cơ sở có thiết lập) */}
-              {effectivePolicy.houseRules.length > 0 && (
-                <div className="md:col-span-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-4 space-y-2">
-                  <div className="font-semibold text-[var(--color-ink)] flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-[var(--color-body)] shrink-0" />
-                    <span>Nội quy lưu trú ({effectivePolicy.houseRules.length})</span>
-                  </div>
-                  <ul className="space-y-1 pl-4 list-disc text-[var(--color-body)]">
-                    {effectivePolicy.houseRules.map((rule, idx) => (
-                      <li key={idx}>{rule}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column (4 cols): Financial Balance, Deposit Payment Instruction, Audit Trail */}
-        <div className="2xl:col-span-4 space-y-6">
-          {/* Card: Cân đối tài chính */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-5">
-            <h3 className="text-base font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-2 border-b border-[var(--color-border)] pb-4">
-              <CreditCard className="h-5 w-5 text-[var(--color-primary)]" />
-              <span>Cân đối thanh toán</span>
-            </h3>
-
-            <div className="space-y-3.5 text-sm sm:text-base">
-              <div className="flex justify-between items-center text-[var(--color-body)]">
-                <span className="font-medium">Tổng tiền phòng:</span>
-                <span className="font-bold text-base sm:text-lg text-[var(--color-ink)]">
-                  {formatVnd(balance?.roomTotalPrice ?? booking.roomTotalPrice)}
-                </span>
-              </div>
-
-              {((balance?.serviceTotalPrice ?? totalServicesPrice) > 0) && (
-                <div className="flex justify-between items-center text-[var(--color-body)]">
-                  <span className="font-medium">Tiền dịch vụ (đã dùng):</span>
-                  <span className="font-bold text-base sm:text-lg text-[var(--color-ink)]">
-                    {formatVnd(balance?.serviceTotalPrice ?? totalServicesPrice)}
-                  </span>
-                </div>
-              )}
-
-              {Number(balance?.lateCheckoutFee ?? booking.lateCheckoutFee ?? 0) > 0 && (
-                <div className="flex justify-between items-center text-amber-800">
-                  <span className="font-medium">Phụ thu trả phòng muộn:</span>
-                  <span className="font-bold text-base sm:text-lg">
-                    {formatVnd(balance?.lateCheckoutFee ?? booking.lateCheckoutFee)}
-                  </span>
-                </div>
-              )}
-
-              {booking.status === 'PENDING_DEPOSIT' && (
-                <div className="flex justify-between items-center text-[var(--color-body)]">
-                  <span className="font-medium">Tiền cọc yêu cầu:</span>
-                  <span className="font-bold text-base sm:text-lg text-[var(--color-primary)]">{formatVnd(booking.depositAmount)}</span>
-                </div>
-              )}
-
-              <div className="flex justify-between items-center text-[var(--color-body)]">
-                <span className="font-medium">Đã thanh toán:</span>
-                <span className="font-bold text-base sm:text-lg text-emerald-600">
-                  {formatVnd(balance?.paidAmount ?? booking.paidAmount)}
-                </span>
-              </div>
-
-              {Boolean((balance?.refundedAmount || 0) > 0) && (
-                <div className="flex justify-between items-center text-rose-700">
-                  <span className="font-medium">Đã hoàn cọc:</span>
-                  <span className="font-bold text-base sm:text-lg">
-                    {formatVnd(balance.refundedAmount)}
-                  </span>
-                </div>
-              )}
-
-              <div className="border-t border-[var(--color-border)] pt-3 flex justify-between items-center">
-                <span className="font-bold text-base sm:text-lg text-[var(--color-ink)]">Còn phải thanh toán:</span>
-                {booking.status === 'CANCELLED' || booking.status === 'EXPIRED' ? (
-                  <span className="font-semibold text-sm sm:text-base text-[var(--color-muted)]">
-                    0 ₫ (Đơn đã {booking.status === 'CANCELLED' ? 'hủy' : 'hết hạn'})
-                  </span>
-                ) : (
-                  <span className={`font-extrabold text-lg sm:text-xl ${(balance?.outstandingAmount ?? booking.outstandingAmount) > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-                    {(balance?.outstandingAmount ?? booking.outstandingAmount) > 0
-                      ? formatVnd(balance?.outstandingAmount ?? booking.outstandingAmount)
-                      : '0 ₫ (Đã thanh toán đủ)'}
-                  </span>
-                )}
-              </div>
-
-              {balance?.refundPendingAmount != null && balance.refundPendingAmount > 0 ? (
-                <div className="border-t border-[var(--color-border)] pt-3 flex justify-between items-center text-rose-700">
-                  <span className="font-bold text-sm sm:text-base">Số tiền hoàn còn chờ chi trả:</span>
-                  <span className="font-extrabold text-base sm:text-lg">{formatVnd(balance.refundPendingAmount)}</span>
-                </div>
-              ) : booking.refundAmount != null && booking.refundAmount > 0 ? (
-                <div className="border-t border-[var(--color-border)] pt-3 flex justify-between items-center text-rose-700">
-                  <span className="font-bold text-sm sm:text-base">Số tiền hoàn (Hủy đơn):</span>
-                  <span className="font-extrabold text-base sm:text-lg">{formatVnd(booking.refundAmount)}</span>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Hold Expiry Alert for PENDING_DEPOSIT */}
-            {booking.status === 'PENDING_DEPOSIT' && booking.holdExpiresAt && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-1.5">
-                <div className="flex items-center gap-2 font-bold text-sm sm:text-base text-amber-900">
-                  <Clock className="h-4 w-4 shrink-0 text-amber-600" />
-                  <span>Hạn thanh toán cọc giữ phòng:</span>
-                </div>
-                <div className="pl-6 font-extrabold text-base sm:text-lg text-amber-950 font-mono">
-                  {formatDateTime(booking.holdExpiresAt)}
-                </div>
-                <p className="text-xs sm:text-sm text-amber-800 pl-6 leading-relaxed">
-                  Đơn sẽ tự động hết hạn nếu khách không thanh toán cọc trước thời điểm này.
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Ready for Check-in Card (When CONFIRMED) */}
-          {booking.status === 'CONFIRMED' && (
-            canCheckIn ? (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 shadow-xs space-y-3">
-                <div className="flex items-center gap-2.5 text-emerald-900 font-bold text-sm sm:text-base">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-                  <span>{isLateCheckIn ? 'Khách nhận phòng muộn (Check-in)' : 'Sẵn sàng nhận phòng (Check-in)'}</span>
-                </div>
-                {isLateCheckIn ? (
-                  <p className="text-xs sm:text-sm text-emerald-800 leading-relaxed">
-                    Khách đến nhận phòng muộn hơn ngày bắt đầu ({formatDate(booking.checkInDate)}). Homestay đã giữ phòng cho khách, do đó <strong>tiền phòng vẫn tính trọn gói toàn bộ kỳ lưu trú ({nights} đêm)</strong> theo quy định.
-                  </p>
-                ) : (
-                  <p className="text-xs sm:text-sm text-emerald-800 leading-relaxed">
-                    Đơn đã được xác nhận. Khi khách đến cơ sở homestay, hãy đối chiếu thông tin và nhấn nút bên dưới để ghi nhận nhận phòng (chuyển sang <strong>Đang lưu trú</strong>).
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={handleOpenCheckInModal}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 active:scale-[0.98] transition-all shadow-xs cursor-pointer"
-                >
-                  <LogIn className="h-4 w-4" />
-                  <span>{isLateCheckIn ? 'Tiến hành Check-in nhận phòng (muộn)' : 'Tiến hành Check-in nhận phòng'}</span>
-                </button>
-              </div>
-            ) : isCheckInTooEarly ? (
-              <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-5 shadow-xs space-y-2">
-                <div className="flex items-center gap-2.5 text-sky-900 font-bold text-sm sm:text-base">
-                  <Clock className="h-5 w-5 text-sky-600 shrink-0" />
-                  <span>{isBeforeCheckInDate ? 'Chưa đến ngày nhận phòng' : 'Chưa đến giờ nhận phòng'}</span>
-                </div>
-                <p className="text-xs sm:text-sm text-sky-800 leading-relaxed">
-                  {isBeforeCheckInDate ? (
-                    <>
-                      Ngày nhận phòng theo đơn là <strong>{formatDate(booking.checkInDate)}</strong> (từ{' '}
-                      <strong>{CHECK_IN_TIME}</strong>). Quản lý chỉ có thể ghi nhận Check-in khi đến thời điểm nhận
-                      phòng.
-                      {canAdjustBooking && (
-                        <>
-                          {' '}Nếu khách muốn nhận phòng sớm hơn, vui lòng sử dụng chức năng{' '}
-                          <strong>Điều chỉnh đơn</strong> để bổ sung ngày trước khi check-in.
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      Hôm nay là ngày nhận phòng (<strong>{formatDate(booking.checkInDate)}</strong>), tuy nhiên theo
-                      quy định chỉ có thể ghi nhận Check-in từ <strong>{CHECK_IN_TIME}</strong> trở đi.
-                    </>
-                  )}
-                </p>
-              </div>
-            ) : isCheckInExpired ? (
-              <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-5 shadow-xs space-y-2">
-                <div className="flex items-center gap-2.5 text-rose-900 font-bold text-sm sm:text-base">
-                  <AlertCircle className="h-5 w-5 text-rose-600 shrink-0" />
-                  <span>Đơn đặt phòng đã kết thúc kỳ lưu trú</span>
-                </div>
-                <p className="text-xs sm:text-sm text-rose-800 leading-relaxed">
-                  Kỳ lưu trú đã kết thúc vào ngày <strong>{formatDate(booking.checkOutDate)}</strong>. Không thể thực hiện nhận phòng từ ngày trả phòng trở đi.
-                </p>
-              </div>
-            ) : null
-          )}
-
-          {/* In-Stay Info Card (When CHECKED_IN) */}
-          {booking.status === 'CHECKED_IN' && (
-            <div className={`rounded-2xl border p-5 shadow-xs space-y-3 ${
-              isCheckOutExpired ? 'border-amber-300 bg-amber-50/70' : 'border-indigo-200 bg-indigo-50/70'
-            }`}>
-              <div className="flex items-center gap-2.5 font-bold text-sm sm:text-base">
-                <DoorOpen className={`h-5 w-5 shrink-0 ${isCheckOutExpired ? 'text-amber-700' : 'text-indigo-600'}`} />
-                <span className={isCheckOutExpired ? 'text-amber-950' : 'text-indigo-900'}>
-                  Khách đang lưu trú tại cơ sở
-                </span>
-              </div>
-              <p className={`text-xs sm:text-sm leading-relaxed ${isCheckOutExpired ? 'text-amber-900' : 'text-indigo-800'}`}>
-                Đơn đặt phòng đang trong giai đoạn phục vụ lưu trú. Quản lý có thể kiểm tra danh sách dịch vụ đã dùng, quyết toán tiền phòng và dịch vụ khi khách hoàn tất lưu trú.
-              </p>
-              {isCheckOutExpired && (
-                <div className="rounded-xl border border-amber-300 bg-white p-3.5 text-xs text-amber-950 space-y-1.5 shadow-2xs">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-800">
-                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-                    <span>
-                      Đã quá hạn trả phòng ({effectivePolicy.checkOutDeadline || CHECK_OUT_DEADLINE} ngày {formatDate(booking.checkOutDate)})
-                    </span>
-                  </div>
-                  <p className="text-2xs text-[var(--color-muted)] leading-relaxed">
-                    Khách trả phòng muộn hoặc đơn chưa được chốt sổ đúng giờ. Bạn vẫn có thể tiến hành Check-out để quyết toán dịch vụ, thu công nợ còn lại và giải phóng phòng cho lượt khách tiếp theo.
-                  </p>
-                </div>
-              )}
-              <div className="space-y-2">
-                {canCheckOut && (
-                  <Link
-                    to={`/manager/bookings/${booking.id}/check-out`}
-                    state={{ booking }}
-                    className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white active:scale-[0.98] transition-all shadow-xs text-center ${
-                      isCheckOutExpired
-                        ? 'bg-amber-600 hover:bg-amber-700'
-                        : 'bg-indigo-600 hover:bg-indigo-700'
+      {/* Thanh chuyển 4 tab Folio gọn */}
+      <div
+        role="tablist"
+        aria-label="Các mục chi tiết đơn đặt phòng"
+        className="flex gap-1.5 overflow-x-auto rounded-2xl border border-[var(--color-border)] bg-white p-1.5 shadow-[var(--shadow-1)] scrollbar-none"
+      >
+        {folioTabs.map((tab) => {
+          const isActive = activeTab === tab.id;
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all cursor-pointer ${isActive
+                  ? 'bg-[var(--color-ink)] text-white shadow-xs'
+                  : 'text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]'
+                }`}
+            >
+              <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-[var(--color-muted)]'}`} />
+              <span>{tab.label}</span>
+              {tab.badge !== null && tab.badge > 0 && (
+                <span
+                  className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-xs font-bold tabular-nums ${tab.badgeTone === 'urgent'
+                      ? isActive
+                        ? 'bg-[var(--color-primary)] text-white'
+                        : 'bg-[var(--color-danger-soft)] text-[var(--color-danger)]'
+                      : tab.badgeTone === 'info'
+                        ? isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[var(--color-teal-soft)] text-[var(--color-teal)]'
+                        : isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[var(--color-surface-soft)] text-[var(--color-ink)]'
                     }`}
-                  >
-                    <LogOut className="h-4 w-4" />
-                    <span>
-                      {isCheckOutExpired
-                        ? 'Tiến hành Check-out (Trả phòng muộn & Quyết toán)'
-                        : 'Tiến hành Check-out (Trả phòng & Quyết toán)'}
-                    </span>
-                  </Link>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setExtendModalOpen(true)}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-indigo-700 hover:bg-indigo-50 transition-colors shadow-2xs cursor-pointer"
                 >
-                  <CalendarPlus className="h-4 w-4" />
-                  <span>Gia hạn lưu trú (thêm đêm)</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Card: Hướng dẫn chuyển khoản nộp cọc (Chỉ hiển thị khi PENDING_DEPOSIT) */}
-          {booking.paymentInstruction && (
-            <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] p-5 sm:p-6 shadow-xs space-y-4">
-              <div className="flex items-center gap-2 border-b border-[var(--color-border)] pb-3.5">
-                <FileText className="h-5 w-5 text-[var(--color-muted)]" />
-                <h3 className="text-base font-bold text-[var(--color-ink)]">Thông tin chuyển khoản cọc</h3>
-              </div>
-
-              <div className="space-y-3 text-sm text-[var(--color-ink)]">
-                <div>
-                  <span className="text-xs sm:text-sm text-[var(--color-body)] font-medium block">Ngân hàng thụ hưởng:</span>
-                  <span className="font-bold text-sm sm:text-base text-[var(--color-ink)]">{booking.paymentInstruction.bankName || 'Ngân hàng Quân Đội (MB Bank)'}</span>
-                </div>
-
-                <div>
-                  <span className="text-xs sm:text-sm text-[var(--color-body)] font-medium block">Số tài khoản:</span>
-                  <div className="flex items-center justify-between gap-2 mt-1">
-                    <span className="font-mono font-extrabold text-base sm:text-lg text-[var(--color-ink)] tracking-wide">
-                      {booking.paymentInstruction.bankAccountNumber}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(booking.paymentInstruction.bankAccountNumber, 'bankAcc')}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs sm:text-sm font-semibold text-[var(--color-body)] border border-[var(--color-border-strong)] hover:bg-[var(--color-surface-soft)] transition-colors shadow-2xs"
-                    >
-                      {copiedKey === 'bankAcc' ? 'Đã chép' : 'Sao chép'}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <span className="text-xs sm:text-sm text-[var(--color-body)] font-medium block">Chủ tài khoản:</span>
-                  <span className="font-bold text-sm sm:text-base text-[var(--color-ink)]">{booking.paymentInstruction.bankAccountHolder}</span>
-                </div>
-
-                <div>
-                  <span className="text-xs sm:text-sm text-[var(--color-body)] font-medium block">Cú pháp chuyển khoản:</span>
-                  <div className="flex items-center justify-between gap-2 mt-1">
-                    <span className="font-mono font-bold text-sm sm:text-base text-[var(--color-ink)] bg-white/90 px-2.5 py-1 rounded-md border border-[var(--color-border)]">
-                      {booking.paymentInstruction.transferContent}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(booking.paymentInstruction.transferContent, 'content')}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-xs sm:text-sm font-semibold text-[var(--color-body)] border border-[var(--color-border-strong)] hover:bg-[var(--color-surface-soft)] transition-colors shadow-2xs"
-                    >
-                      {copiedKey === 'content' ? 'Đã chép' : 'Sao chép'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <section className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-4">
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] pb-3">
-              <h3 className="flex items-center gap-2 text-base font-bold text-[var(--color-ink)]">
-                <CreditCard className="h-5 w-5 text-[var(--color-primary)]" />
-                Các khoản cọc và hoàn tiền
-              </h3>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {booking.status === 'PENDING_APPROVAL' && (
-                  <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">Chờ xác nhận cọc</span>
-                )}
-                {booking.source === 'MANAGER' && booking.status === 'PENDING_DEPOSIT' && remainingDepositAmount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDirectDepositAmount(String(remainingDepositAmount));
-                      setDirectDepositMethod('CASH');
-                      setDirectDepositRefCode('');
-                      setDirectDepositNote('');
-                      setDirectDepositError('');
-                      setIsDirectDepositOpen(true);
-                    }}
-                    className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[var(--color-border-strong)] px-3 py-2 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] shadow-2xs"
-                  >
-                    <CreditCard className="h-4 w-4" /> Ghi nhận đặt cọc
-                  </button>
-                )}
-              </div>
-            </div>
-            {booking.payments?.length ? (
-              <div className="divide-y divide-[var(--color-border)]">
-                {booking.payments.map((payment) => {
-                  const isDeposit = payment.paymentType === 'DEPOSIT';
-                  const isRefund = payment.paymentType === 'REFUND';
-                  const isOnlineDeposit = isDeposit && isOnlinePaymentMethod(payment.paymentMethod);
-                  const refundOnlineMethod = isRefund
-                    ? (isOnlinePaymentMethod(payment.paymentMethod) ? payment.paymentMethod : onlineDepositMethod)
-                    : null;
-                  const isOnlineRefund = Boolean(refundOnlineMethod);
-                  const refundProviderLabel = formatPaymentMethodLabel(refundOnlineMethod);
-                  // Chỉ duyệt chứng từ thủ công với khoản chuyển khoản; giao dịch VNPay do cổng tự đối soát
-                  const canReview =
-                    isDeposit && !isOnlineDeposit && payment.status === 'PENDING' && booking.status === 'PENDING_APPROVAL';
-                  const canConfirmRefund = isRefund && payment.status === 'PENDING';
-                  const statusBadgeClass =
-                    payment.status === 'CONFIRMED'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : payment.status === 'REJECTED'
-                        ? isOnlineDeposit
-                          ? 'bg-gray-100 text-gray-600'
-                          : 'bg-rose-50 text-rose-700'
-                        : isOnlineDeposit
-                          ? 'bg-sky-50 text-sky-700'
-                          : 'bg-amber-50 text-amber-800';
-                  const statusBadgeLabel =
-                    payment.status === 'CONFIRMED'
-                      ? 'Đã xác nhận'
-                      : payment.status === 'REJECTED'
-                        ? isOnlineDeposit
-                          ? 'Chưa hoàn tất'
-                          : 'Bị từ chối'
-                        : isOnlineDeposit
-                          ? 'Chờ thanh toán cổng'
-                          : 'Chờ xác nhận';
-                  return (
-                    <div key={payment.id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[var(--color-ink)]">
-                            {isDeposit ? 'Tiền đặt cọc' : isRefund ? 'Khoản hoàn tiền' : 'Thanh toán trả phòng'}
-                          </span>
-                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass}`}>
-                            {statusBadgeLabel}
-                          </span>
-                        </div>
-                        <p className="text-sm text-[var(--color-body)]">{formatVnd(payment.amount)} · {formatPaymentMethodLabel(payment.paymentMethod)}</p>
-                        {isRefund && (payment.bankAccountNumber || payment.bankName || payment.bankAccountHolder) && (
-                          <div className="my-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs text-blue-900">
-                            <span className="font-semibold text-blue-800">Tài khoản nhận:</span>
-                            <span>{payment.bankName || 'Ngân hàng'} - <strong className="font-mono">{payment.bankAccountNumber}</strong> ({payment.bankAccountHolder})</span>
-                            {payment.bankAccountNumber && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(payment.bankAccountNumber);
-                                  setCopiedPaymentId(payment.id);
-                                  setTimeout(() => setCopiedPaymentId(null), 2000);
-                                }}
-                                className="ml-1 inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-xs font-semibold text-blue-700 shadow-2xs border border-blue-200 hover:bg-blue-100"
-                              >
-                                {copiedPaymentId === payment.id ? 'Đã sao chép!' : 'Sao chép STK'}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        {isOnlineRefund && payment.status === 'PENDING' && (
-                          <p className="text-xs text-sky-800">Đơn cọc gốc qua {refundProviderLabel} — quản lý thực hiện hoàn tiền thủ công (chuyển khoản hoặc tiền mặt) rồi xác nhận.</p>
-                        )}
-                        {(payment.providerTransId || payment.referenceCode) && (
-                          <p className="break-all text-xs text-[var(--color-muted)]">
-                            {isOnlinePaymentMethod(payment.paymentMethod)
-                              ? (isRefund
-                                ? `Mã GD hoàn ${formatPaymentMethodLabel(payment.paymentMethod)}:`
-                                : `Mã GD ${formatPaymentMethodLabel(payment.paymentMethod)}:`)
-                              : (isDeposit ? 'Nội dung chuyển khoản:' : 'Mã tham chiếu hoàn tiền:')}{' '}
-                            <span className="font-mono font-semibold text-[var(--color-ink)]">{payment.providerTransId || payment.referenceCode}</span>
-                          </p>
-                        )}
-                        {payment.note && <p className="text-xs text-[var(--color-muted)]">Ghi chú: {payment.note}</p>}
-                        {payment.rejectionReason && (
-                          <p className={`text-xs ${isOnlineDeposit ? 'text-[var(--color-muted)]' : 'text-rose-700'}`}>
-                            {isOnlineDeposit ? 'Trạng thái phiên:' : 'Lý do từ chối:'} {payment.rejectionReason}
-                          </p>
-                        )}
-                        {payment.createdAt && <p className="text-xs text-[var(--color-muted)]">Gửi lúc {formatDateTime(payment.createdAt)}</p>}
-                        {isRefund && payment.confirmedAt && <p className="text-xs text-emerald-700">Đã hoàn lúc {formatDateTime(payment.confirmedAt)}</p>}
-                      </div>
-                      {canReview && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDepositReviewError('');
-                            setDepositReviewReason('');
-                            setReviewingDeposit(payment);
-                          }}
-                          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)]"
-                        >
-                          <UserCheck className="h-4 w-4" /> Đối chiếu chứng từ
-                        </button>
-                      )}
-                      {canConfirmRefund && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRefundReferenceCode(payment.referenceCode || '');
-                            setRefundNote('');
-                            setRefundFallbackMethod('BANK_TRANSFER');
-                            setRefundConfirmError('');
-                            setConfirmingRefund(payment);
-                          }}
-                          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)]"
-                        >
-                          <CheckCircle2 className="h-4 w-4" /> Xác nhận đã hoàn tiền
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-sm text-[var(--color-muted)]">Chưa có khoản đặt cọc hoặc hoàn tiền nào được ghi nhận.</p>
-            )}
-          </section>
-
-          {/* Card: Lịch sử vận hành & Phê duyệt */}
-          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 sm:p-6 shadow-xs space-y-4">
-            <h3 className="text-base font-bold uppercase tracking-wider text-[var(--color-ink)] flex items-center gap-2 border-b border-[var(--color-border)] pb-4">
-              <Clock className="h-5 w-5 text-[var(--color-primary)]" />
-              <span>Lịch sử vận hành & Phê duyệt</span>
-            </h3>
-
-            <div className="space-y-3 text-sm text-[var(--color-body)]">
-              <div>
-                <span className="text-[var(--color-muted)] block text-xs sm:text-sm font-medium">Thời điểm tạo đơn:</span>
-                <span className="font-semibold text-sm sm:text-base text-[var(--color-ink)]">{formatDateTime(booking.createdAt)}</span>
-              </div>
-
-              <div>
-                <span className="text-[var(--color-muted)] block text-xs sm:text-sm font-medium">Cập nhật lần cuối:</span>
-                <span className="font-semibold text-sm sm:text-base text-[var(--color-ink)]">{formatDateTime(booking.updatedAt)}</span>
-              </div>
-
-              {booking.approvedAt && (
-                <div className="border-t border-[var(--color-border)] pt-2.5 text-emerald-800">
-                  <span className="block text-xs sm:text-sm text-emerald-700 font-bold flex items-center gap-1.5 mb-0.5">
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>Duyệt cọc bởi:</span>
-                  </span>
-                  <span className="font-semibold text-sm sm:text-base text-emerald-950">
-                    {booking.approvedByName
-                      || (booking.approvedBy
-                        ? `Quản lý #${booking.approvedBy}`
-                        : (onlineDepositMethod
-                          ? `Cổng thanh toán ${formatPaymentMethodLabel(onlineDepositMethod)} (tự động)`
-                          : 'Cổng thanh toán trực tuyến (tự động)'))} lúc {formatDateTime(booking.approvedAt)}
-                  </span>
-                </div>
+                  {tab.badge}
+                </span>
               )}
-
-              {booking.cancelledAt && (
-                <div className="border-t border-[var(--color-border)] pt-2.5 text-rose-800">
-                  <span className="block text-xs sm:text-sm text-rose-700 font-bold flex items-center gap-1.5 mb-0.5">
-                    <XCircle className="h-4 w-4" />
-                    <span>Hủy đơn bởi:</span>
-                  </span>
-                  <span className="font-semibold text-sm sm:text-base text-rose-950">
-                    {booking.cancelledByName || `Nhân sự #${booking.cancelledBy}`} lúc {formatDateTime(booking.cancelledAt)}
-                  </span>
-                  {booking.cancelReason && (
-                    <p className="mt-1.5 italic text-xs sm:text-sm text-rose-900 bg-rose-50 p-2.5 rounded-lg border border-rose-200">
-                      Lý do: "{booking.cancelReason}"
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+            </button>
+          );
+        })}
       </div>
+
+      {/* Nội dung của tab đang chọn */}
+      <BookingFolioTabContent
+        activeTab={activeTab}
+        booking={booking}
+        balance={balance}
+        nights={nights}
+        effectivePolicy={effectivePolicy}
+        effectiveRoomTotal={effectiveRoomTotal}
+        effectiveServiceTotal={effectiveServiceTotal}
+        effectiveLateFee={effectiveLateFee}
+        effectiveGrandTotal={effectiveGrandTotal}
+        effectivePaidAmount={effectivePaidAmount}
+        effectiveRefundedAmount={effectiveRefundedAmount}
+        effectiveOutstandingAmount={effectiveOutstandingAmount}
+        allServices={allServices}
+        registeredServices={registeredServices}
+        usedServices={usedServices}
+        cancelledServices={cancelledServices}
+        totalServicesPrice={totalServicesPrice}
+        canManageServices={canManageServices}
+        canRecordDirectDeposit={canRecordDirectDeposit}
+        onlineDepositMethod={onlineDepositMethod}
+        copiedKey={copiedKey}
+        copiedPaymentId={copiedPaymentId}
+        onCopy={handleCopy}
+        onCopyPaymentAccount={(paymentId, accNumber) => {
+          navigator.clipboard?.writeText(accNumber);
+          setCopiedPaymentId(paymentId);
+          setTimeout(() => setCopiedPaymentId(null), 2000);
+        }}
+        onOpenBookService={handleOpenBookServiceModal}
+        onRequestCancelService={(svcId) => {
+          setCancelServiceId(svcId);
+          setCancelServiceError('');
+        }}
+        onOpenDirectDeposit={openDirectDepositModal}
+        onOpenReviewDeposit={openReviewDepositModal}
+        onOpenConfirmRefund={openConfirmRefundModal}
+        formatPaymentMethodLabel={formatPaymentMethodLabel}
+        isOnlinePaymentMethod={isOnlinePaymentMethod}
+        formatLateCheckoutRuleLine={formatLateCheckoutRuleLine}
+        formatRefundRuleLine={formatRefundRuleLine}
+      />
+
 
       {reviewingDeposit && (
         <div
@@ -2033,11 +1524,10 @@ export default function ManagerBookingDetailPage() {
                       return (
                         <label
                           key={opt.value}
-                          className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
-                            checked
+                          className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${checked
                               ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]/35 text-[var(--color-ink)]'
                               : 'border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)]'
-                          }`}
+                            }`}
                         >
                           <input
                             type="radio"
@@ -2640,6 +2130,15 @@ export default function ManagerBookingDetailPage() {
           );
           setReloadKey((k) => k + 1);
         }}
+      />
+
+      <BookingFolioInvoiceModal
+        open={invoiceModalOpen}
+        onClose={() => setInvoiceModalOpen(false)}
+        booking={booking}
+        balance={balance}
+        homestay={homestayFromContext}
+        effectivePolicy={effectivePolicy}
       />
 
     </div>
