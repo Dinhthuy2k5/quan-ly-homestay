@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useOutletContext, Link } from 'react-router-dom';
+import { useNavigate, useOutletContext, useSearchParams, Link } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -33,6 +33,7 @@ import { getErrorMessage } from '../../../lib/errors';
 
 export default function ManagerCreateBookingPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const outletContext = useOutletContext();
   const [homestay, setHomestay] = useState(outletContext?.homestay || null);
 
@@ -43,20 +44,30 @@ export default function ManagerCreateBookingPage() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
 
+  // Đọc tham số chọn sẵn từ Lịch phòng (?roomId=...&checkIn=...)
+  const prefilledCheckIn = searchParams.get('checkIn') || '';
+  const prefilledRoomId = Number(searchParams.get('roomId') || 0);
+  const initialCheckIn =
+    /^\d{4}-\d{2}-\d{2}$/.test(prefilledCheckIn) && prefilledCheckIn >= todayStr
+      ? prefilledCheckIn
+      : todayStr;
+
   // Form states
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [note, setNote] = useState('');
 
-  const [checkInDate, setCheckInDate] = useState(todayStr);
-  const [checkOutDate, setCheckOutDate] = useState(() => getNextDate(todayStr, 1));
+  const [checkInDate, setCheckInDate] = useState(initialCheckIn);
+  const [checkOutDate, setCheckOutDate] = useState(() => getNextDate(initialCheckIn, 1));
   const [guestCount, setGuestCount] = useState(2);
 
   // Room search & selection
   const [availableRooms, setAvailableRooms] = useState([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
-  const [selectedRoomIds, setSelectedRoomIds] = useState(new Set());
+  const [selectedRoomIds, setSelectedRoomIds] = useState(
+    () => (prefilledRoomId > 0 ? new Set([prefilledRoomId]) : new Set())
+  );
   const [roomSearchError, setRoomSearchError] = useState('');
 
   // Optional Services selection

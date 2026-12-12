@@ -38,6 +38,7 @@ import ManagerServiceCategoriesPage from './features/manager/pages/ManagerServic
 import ManagerExpensesPage from './features/manager/pages/ManagerExpensesPage';
 import ManagerExpenseListPage from './features/manager/pages/ManagerExpenseListPage';
 import ManagerDashboardPage from './features/manager/pages/ManagerDashboardPage';
+import ManagerRoomCalendarPage from './features/manager/pages/ManagerRoomCalendarPage';
 import ManagerReportOverviewPage from './features/manager/pages/ManagerReportOverviewPage';
 import DirectorLayout from './features/director/layouts/DirectorLayout';
 import DirectorHomestaysPage from './features/director/pages/DirectorHomestaysPage';
@@ -138,6 +139,7 @@ export function App() {
             >
               <Route index element={<Navigate to="dashboard" replace />} />
               <Route path="dashboard" element={<ManagerDashboardPage />} />
+              <Route path="calendar" element={<ManagerRoomCalendarPage />} />
               <Route path="homestay" element={<ManagerHomestayPage />} />
               <Route path="bookings" element={<ManagerBookingsPage />} />
               <Route path="bookings/create" element={<ManagerCreateBookingPage />} />

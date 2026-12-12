@@ -212,9 +212,8 @@ export function HomePage() {
                     key={slide.id}
                     src={fileUrl(slide.coverImageUrl)}
                     alt={slide.name}
-                    className={`absolute inset-0 h-full w-full object-cover transition-all duration-1000 ease-out ${
-                      active ? 'scale-100 opacity-100' : 'scale-105 opacity-0'
-                    }`}
+                    className={`absolute inset-0 h-full w-full object-cover transition-all duration-1000 ease-out ${active ? 'scale-100 opacity-100' : 'scale-105 opacity-0'
+                      }`}
                   />
                 );
               })
@@ -263,7 +262,7 @@ export function HomePage() {
               </p>
 
               {/* Chỉ số thật từ hệ thống */}
-              {!loading && homestayCount > 0 && (
+              {/* {!loading && homestayCount > 0 && (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs font-medium text-white/90 sm:text-sm">
                   <span className="inline-flex items-center gap-1.5">
                     <CheckCircle2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
@@ -278,7 +277,7 @@ export function HomePage() {
                     Nhận phòng {CHECK_IN_TIME} · Trả phòng {CHECK_OUT_DEADLINE}
                   </span>
                 </div>
-              )}
+              )} */}
             </div>
 
             {/* Thanh tìm kiếm phòng nổi đa phân đoạn kiểu Airbnb */}
@@ -413,9 +412,8 @@ export function HomePage() {
                           onClick={() => setHeroIndex(idx)}
                           aria-label={`Xem ảnh ${slide.name}`}
                           aria-pressed={active}
-                          className={`h-2 rounded-full transition-all cursor-pointer ${
-                            active ? 'w-6 bg-white' : 'w-2 bg-white/45 hover:bg-white/75'
-                          }`}
+                          className={`h-2 rounded-full transition-all cursor-pointer ${active ? 'w-6 bg-white' : 'w-2 bg-white/45 hover:bg-white/75'
+                            }`}
                         />
                       );
                     })}
@@ -471,13 +469,12 @@ export function HomePage() {
 
         {!loading && !error && groups.length > 0 && (
           <div
-            className={`grid gap-4 sm:gap-5 ${
-              groups.length === 1
+            className={`grid gap-4 sm:gap-5 ${groups.length === 1
                 ? 'grid-cols-1'
                 : groups.length === 2
                   ? 'grid-cols-1 md:grid-cols-2'
                   : 'grid-cols-1 md:grid-cols-3'
-            }`}
+              }`}
           >
             {groups.map(({ province, items }) => {
               const cover = items.find((item) => item.coverImageUrl)?.coverImageUrl;
@@ -660,9 +657,8 @@ export function HomePage() {
                 <Link
                   key={slide.id}
                   to={`/homestays/${slide.id}`}
-                  className={`group relative overflow-hidden rounded-2xl border border-white/15 bg-white/5 ${
-                    index === 1 ? 'mt-6' : 'mb-6'
-                  }`}
+                  className={`group relative overflow-hidden rounded-2xl border border-white/15 bg-white/5 ${index === 1 ? 'mt-6' : 'mb-6'
+                    }`}
                 >
                   <div className="aspect-[4/5] w-full overflow-hidden">
                     <img

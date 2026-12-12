@@ -9,6 +9,7 @@ import {
   Tags,
   CircleDollarSign,
   CalendarCheck,
+  CalendarRange,
   ChevronRight,
   Sparkles,
   Receipt,
@@ -28,6 +29,12 @@ const NAV_ITEMS = [
     to: '/manager/dashboard',
     label: 'Trung tâm điều hành',
     icon: LayoutDashboard,
+    end: true,
+  },
+  {
+    to: '/manager/calendar',
+    label: 'Lịch phòng',
+    icon: CalendarRange,
     end: true,
   },
   {
