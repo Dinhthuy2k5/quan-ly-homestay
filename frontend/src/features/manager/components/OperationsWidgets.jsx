@@ -572,7 +572,7 @@ export function OperationalScheduleCard({
                           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition ${
                             isOverdueDeparture
                               ? 'bg-amber-600 hover:bg-amber-700'
-                              : 'bg-[var(--color-ink)] hover:bg-black'
+                              : 'bg-indigo-600 hover:bg-indigo-700'
                           }`}
                         >
                           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />

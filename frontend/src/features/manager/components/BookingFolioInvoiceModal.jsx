@@ -384,7 +384,7 @@ function buildPrintableHtml({
     }
     * { box-sizing: border-box; }
     body {
-      font-family: 'Inter', 'Segoe UI', Roboto, Arial, sans-serif;
+      font-family: 'Be Vietnam Pro', 'Segoe UI', Roboto, Arial, sans-serif;
       color: #1f2937;
       margin: 0;
       font-size: 11.5px;

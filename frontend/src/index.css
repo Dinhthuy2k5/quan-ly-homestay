@@ -34,7 +34,7 @@
   --shadow-1: var(--shadow-1);
   --shadow-2: var(--shadow-2);
 
-  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 body {
@@ -42,27 +42,23 @@ body {
   color: var(--color-ink);
   background-color: var(--color-surface);
   margin: 0;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
-/* Improve readability across guest-facing pages without changing manager screens. */
-.customer-area {
-  --color-body: #42474d;
-  --color-muted: #626970;
-  font-family: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  font-optical-sizing: auto;
-  letter-spacing: 0.005em;
-}
-
-.customer-area :where(h1, h2, h3) {
-  letter-spacing: -0.02em;
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.015em;
   text-wrap: pretty;
 }
 
-.customer-area :where(.text-xs) {
-  font-size: 0.8125rem;
-  line-height: 1.45;
+/* Giữ đồng bộ một bộ font Be Vietnam Pro xuyên suốt từ giao diện khách hàng đến quản trị. */
+.customer-area {
+  font-family: var(--font-sans);
 }
 
 ::selection {

@@ -407,10 +407,10 @@ export default function BookingFolioTabContent({
               <Link
                 to={`/manager/bookings/${booking.id}/check-out`}
                 state={{ booking }}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-sm font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] transition-colors"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 transition-colors shadow-xs"
               >
-                <LogOut className="h-4 w-4 text-[var(--color-muted)]" />
-                <span>Chốt dịch vụ khi Check-out ({registeredServices.length})</span>
+                <LogOut className="h-4 w-4" />
+                <span>Trả phòng & Chốt dịch vụ ({registeredServices.length})</span>
               </Link>
             )}
             {canManageServices && (

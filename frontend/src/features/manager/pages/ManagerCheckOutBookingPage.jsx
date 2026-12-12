@@ -919,7 +919,7 @@ export default function ManagerCheckOutBookingPage() {
               <button
                 type="submit"
                 disabled={submitting || !canCheckOut || unclassifiedCount > 0}
-                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-[var(--color-primary-hover)] active:scale-[0.99] disabled:pointer-events-none disabled:opacity-45"
+                className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-45"
               >
                 {submitting ? (
                   <>

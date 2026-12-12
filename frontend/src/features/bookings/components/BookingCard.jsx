@@ -77,11 +77,11 @@ export default function BookingCard({ booking }) {
       </div>
 
       {/* Thân card */}
-      <div className="p-5 sm:p-6 grid gap-6 lg:grid-cols-[1fr_240px]">
+      <div className="p-5 sm:p-6 grid gap-6 lg:grid-cols-[1fr_272px]">
         {/* Khối thông tin chi tiết */}
         <div className="flex flex-col sm:flex-row gap-5">
           {/* Thumbnail ảnh phòng */}
-          <div className="relative h-32 w-full sm:h-32 sm:w-44 shrink-0 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]">
+          <div className="relative h-36 w-full sm:h-36 sm:w-52 shrink-0 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]">
             {primaryRoom?.coverImageUrl ? (
               <img
                 src={fileUrl(primaryRoom.coverImageUrl)}

@@ -304,10 +304,10 @@ export default function BookingQuickDrawer({ booking, onClose }) {
               to={`/manager/bookings/${merged.id}`}
               state={{ openCheckIn: true }}
               onClick={onClose}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-success)] px-4 text-sm font-semibold text-white shadow-xs transition hover:brightness-95"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
             >
               <LogIn className="h-4 w-4" />
-              <span>Nhận phòng (Check-in)</span>
+              <span>Nhận phòng</span>
             </Link>
           )}
 
@@ -315,7 +315,7 @@ export default function BookingQuickDrawer({ booking, onClose }) {
             <Link
               to={`/manager/bookings/${merged.id}/check-out`}
               onClick={onClose}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-ink)] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-black"
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
             >
               <LogOut className="h-4 w-4" />
               <span>Trả phòng & Quyết toán</span>

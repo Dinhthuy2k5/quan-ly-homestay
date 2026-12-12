@@ -940,10 +940,10 @@ export default function ManagerBookingDetailPage() {
               <button
                 type="button"
                 onClick={handleOpenCheckInModal}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-4 text-sm font-semibold text-white hover:brightness-95 transition-all shadow-xs cursor-pointer"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer"
               >
                 <LogIn className="h-4 w-4" />
-                <span>{isLateCheckIn ? 'Check-in (muộn)' : 'Check-in nhận phòng'}</span>
+                <span>{isLateCheckIn ? 'Nhận phòng (muộn)' : 'Nhận phòng'}</span>
               </button>
             ) : isCheckInTooEarly ? (
               <div
@@ -976,13 +976,14 @@ export default function ManagerBookingDetailPage() {
             <Link
               to={`/manager/bookings/${booking.id}/check-out`}
               state={{ booking }}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition-all shadow-xs ${isCheckOutExpired
-                  ? 'bg-[var(--color-warning)] hover:brightness-95'
-                  : 'bg-[var(--color-ink)] hover:bg-black'
-                }`}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold text-white transition-colors shadow-xs ${
+                isCheckOutExpired
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
             >
               <LogOut className="h-4 w-4" />
-              <span>{isCheckOutExpired ? 'Check-out (muộn)' : 'Check-out & Quyết toán'}</span>
+              <span>{isCheckOutExpired ? 'Trả phòng (muộn)' : 'Trả phòng & Quyết toán'}</span>
             </Link>
           )}
 
@@ -1242,10 +1243,10 @@ export default function ManagerBookingDetailPage() {
               <Link
                 to={`/manager/bookings/${booking.id}/check-out`}
                 state={{ booking }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-warning)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:brightness-95 shrink-0"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 transition-colors shrink-0"
               >
                 <LogOut className="h-4 w-4" />
-                <span>Check-out muộn</span>
+                <span>Trả phòng (muộn)</span>
               </Link>
             )}
           </div>
@@ -1286,10 +1287,10 @@ export default function ManagerBookingDetailPage() {
             <button
               type="button"
               onClick={handleOpenCheckInModal}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3.5 text-xs sm:text-sm font-semibold text-white hover:brightness-95 cursor-pointer shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 transition-colors cursor-pointer shrink-0"
             >
               <LogIn className="h-4 w-4" />
-              <span>Check-in ngay</span>
+              <span>Nhận phòng ngay</span>
             </button>
           </div>
         )}
