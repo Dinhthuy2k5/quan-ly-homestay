@@ -12,6 +12,7 @@ import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.entity.Homestay.HomestayStatus;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
 import vn.edu.hust.homestay.media.dto.MediaItemResponse;
+import vn.edu.hust.homestay.media.entity.Media;
 import vn.edu.hust.homestay.media.entity.Media.OwnerType;
 import vn.edu.hust.homestay.media.repository.MediaRepository;
 import vn.edu.hust.homestay.room.dto.RoomTypePublicResponse;
@@ -23,6 +24,8 @@ import vn.edu.hust.homestay.service.entity.ServiceCategory;
 import vn.edu.hust.homestay.service.repository.ServiceCategoryRepository;
 import vn.edu.hust.homestay.service.repository.ServiceRepository;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -167,10 +170,26 @@ public class PublicHomestayService {
                         (existing, replacement) -> existing
                 ));
 
-        return serviceRepository
-                .findByHomestayIdAndStatusOrderByNameAsc(homestayId, ServiceStatus.ACTIVE)
-                .stream()
-                .map(service -> PublicServiceResponse.from(service, categoryNames.get(service.getCategoryId())))
+        List<Service> activeServices = serviceRepository
+                .findByHomestayIdAndStatusOrderByNameAsc(homestayId, ServiceStatus.ACTIVE);
+
+        List<Long> serviceIds = activeServices.stream().map(Service::getId).toList();
+        Map<Long, List<MediaItemResponse>> mediaByServiceId = serviceIds.isEmpty()
+                ? Collections.emptyMap()
+                : mediaRepository.findByOwnerTypeAndOwnerIdInOrderBySortOrderAsc(OwnerType.SERVICE, serviceIds)
+                        .stream()
+                        .collect(Collectors.groupingBy(
+                                Media::getOwnerId,
+                                LinkedHashMap::new,
+                                Collectors.mapping(MediaItemResponse::from, Collectors.toList())
+                        ));
+
+        return activeServices.stream()
+                .map(service -> PublicServiceResponse.from(
+                        service,
+                        categoryNames.get(service.getCategoryId()),
+                        mediaByServiceId.getOrDefault(service.getId(), List.of())
+                ))
                 .toList();
     }
 }

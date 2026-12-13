@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react';
 import { fetchHomestayDetail, fetchHomestayRoomTypes, fetchHomestayRooms, searchAvailableRooms, fetchHomestayPolicies, fetchHomestayServices } from '../api';
 import { fileUrl } from '../../../lib/api/client';
@@ -76,6 +77,17 @@ export function HomestayDetailPage() {
   const [servicesLoading, setServicesLoading] = useState(true);
   const [servicesError, setServicesError] = useState('');
   const [selectedServiceCategory, setSelectedServiceCategory] = useState('ALL');
+  const [previewService, setPreviewService] = useState(null);
+  const [previewIndex, setPreviewIndex] = useState(0);
+
+  useEffect(() => {
+    if (!previewService) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setPreviewService(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewService]);
 
   const serviceCategories = useMemo(() => {
     if (!services || services.length === 0) return [];
@@ -370,15 +382,42 @@ export function HomestayDetailPage() {
             <ul className="mt-4 grid gap-3 sm:grid-cols-2 sm:gap-4">
               {displayedServices.map((service) => {
                 const Icon = getServiceIcon(service.name);
+                const serviceImages = (service.media || []).filter(
+                  (m) => !m.mimeType || m.mimeType.startsWith('image/')
+                );
+                const coverSrc = service.coverImageUrl ? fileUrl(service.coverImageUrl) : null;
                 return (
                   <li
                     key={service.id}
-                    className="flex min-h-[5.5rem] min-w-0 items-start justify-between gap-3.5 rounded-2xl border border-[var(--color-border)] bg-white p-4 transition-all hover:border-[var(--color-border-hover,var(--color-ink))]/20 hover:shadow-xs sm:p-4.5"
+                    className="flex min-h-[5.5rem] min-w-0 items-start justify-between gap-3.5 rounded-2xl border border-[var(--color-border)] bg-white p-3.5 transition-all hover:border-[var(--color-border-hover,var(--color-ink))]/20 hover:shadow-xs sm:p-4"
                   >
                     <div className="flex min-w-0 items-start gap-3">
-                      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--color-surface-soft)] text-[var(--color-ink)]">
-                        <Icon aria-hidden="true" className="h-5 w-5" strokeWidth={1.5} />
-                      </div>
+                      {coverSrc ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewService(service);
+                            setPreviewIndex(0);
+                          }}
+                          className="group/svcimg relative h-16 w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)] sm:h-18 sm:w-24"
+                          title={`Xem ảnh dịch vụ ${service.name}`}
+                        >
+                          <img
+                            src={coverSrc}
+                            alt={service.name}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover/svcimg:scale-105"
+                          />
+                          {serviceImages.length > 1 && (
+                            <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              +{serviceImages.length - 1}
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--color-surface-soft)] text-[var(--color-ink)]">
+                          <Icon aria-hidden="true" className="h-5 w-5" strokeWidth={1.5} />
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="font-semibold leading-snug text-[var(--color-ink)]">{service.name}</h3>
@@ -413,6 +452,87 @@ export function HomestayDetailPage() {
               {services.length === 0 ? 'Homestay hiện chưa công khai dịch vụ bổ sung.' : 'Không có dịch vụ nào trong phân loại này.'}
             </p>
           )}
+
+          {previewService && (() => {
+            const imgs = (previewService.media || []).filter(
+              (m) => !m.mimeType || m.mimeType.startsWith('image/')
+            );
+            const fallbackImgs = imgs.length > 0
+              ? imgs
+              : previewService.coverImageUrl
+              ? [{ url: previewService.coverImageUrl, caption: previewService.name }]
+              : [];
+            const currentImg = fallbackImgs[previewIndex] || fallbackImgs[0];
+            if (!currentImg) return null;
+            return (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={`Ảnh dịch vụ ${previewService.name}`}
+                className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+                onClick={() => setPreviewService(null)}
+              >
+                <div
+                  className="relative w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] px-5 py-3.5">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-base font-bold text-[var(--color-ink)]">
+                        {previewService.name}
+                      </h3>
+                      <p className="text-xs text-[var(--color-muted)]">
+                        {formatVnd(previewService.unitPrice)} / {previewService.unit}
+                        {fallbackImgs.length > 1 ? ` · Ảnh ${previewIndex + 1}/${fallbackImgs.length}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewService(null)}
+                      aria-label="Đóng xem ảnh"
+                      className="rounded-lg p-1.5 text-[var(--color-muted)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  <div className="relative bg-black/95">
+                    <img
+                      src={fileUrl(currentImg.url)}
+                      alt={currentImg.caption || previewService.name}
+                      className="max-h-[65vh] w-full object-contain"
+                    />
+                    {fallbackImgs.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewIndex((i) => (i - 1 + fallbackImgs.length) % fallbackImgs.length)}
+                          aria-label="Ảnh trước"
+                          className="absolute left-3 top-1/2 -translate-y-1/2 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-[var(--color-ink)] shadow-md hover:bg-white"
+                        >
+                          <ChevronLeft className="h-5 w-5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewIndex((i) => (i + 1) % fallbackImgs.length)}
+                          aria-label="Ảnh tiếp theo"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 grid h-9 w-9 place-items-center rounded-full bg-white/90 text-[var(--color-ink)] shadow-md hover:bg-white"
+                        >
+                          <ChevronRight className="h-5 w-5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {(currentImg.caption || previewService.description) && (
+                    <div className="px-5 py-3 text-xs leading-relaxed text-[var(--color-body)]">
+                      {currentImg.caption || previewService.description}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         <section id="rooms" aria-labelledby="rooms-title" className="scroll-mt-28">

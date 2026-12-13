@@ -7,9 +7,14 @@ import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import static vn.edu.hust.homestay.common.constant.ValidationConstants.*;
 import vn.edu.hust.homestay.common.response.PagedResult;
+import vn.edu.hust.homestay.media.dto.ManagerMediaResponse;
+import vn.edu.hust.homestay.media.entity.Media;
+import vn.edu.hust.homestay.media.entity.Media.OwnerType;
+import vn.edu.hust.homestay.media.repository.MediaRepository;
 import vn.edu.hust.homestay.service.dto.CreateManagerServiceRequest;
 import vn.edu.hust.homestay.service.dto.ManagerCreateServiceResponse;
 import vn.edu.hust.homestay.service.dto.ManagerServiceSummaryResponse;
+import vn.edu.hust.homestay.service.dto.ManagerServicesOverviewResponse;
 import vn.edu.hust.homestay.service.dto.SaveServiceCategoryRequest;
 import vn.edu.hust.homestay.service.dto.ServiceCategoryResponse;
 import vn.edu.hust.homestay.service.dto.UpdateManagerServiceRequest;
@@ -19,6 +24,8 @@ import vn.edu.hust.homestay.service.entity.ServiceCategory;
 import vn.edu.hust.homestay.service.repository.ServiceCategoryRepository;
 import vn.edu.hust.homestay.service.repository.ServiceRepository;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -28,17 +35,43 @@ public class ManagerServiceService {
 
     private final ServiceRepository serviceRepository;
     private final ServiceCategoryRepository serviceCategoryRepository;
+    private final MediaRepository mediaRepository;
 
     public ManagerServiceService(
             ServiceRepository serviceRepository,
-            ServiceCategoryRepository serviceCategoryRepository
+            ServiceCategoryRepository serviceCategoryRepository,
+            MediaRepository mediaRepository
     ) {
         this.serviceRepository = serviceRepository;
         this.serviceCategoryRepository = serviceCategoryRepository;
+        this.mediaRepository = mediaRepository;
     }
 
     /**
-     * API-MGR-SVC-01: Danh sách dịch vụ cơ sở
+     * Thống kê tổng quan dịch vụ toàn cơ sở (tổng, đang phục vụ, tạm ngừng, số danh mục, số dịch vụ đã có ảnh).
+     */
+    @Transactional(readOnly = true)
+    public ManagerServicesOverviewResponse getServicesOverview(UserPrincipal principal) {
+        Long homestayId = validateAndGetHomestayId(principal);
+        long totalServices = serviceRepository.countByHomestayId(homestayId);
+        long activeServices = serviceRepository.countByHomestayIdAndStatus(homestayId, ServiceStatus.ACTIVE);
+        long inactiveServices = serviceRepository.countByHomestayIdAndStatus(homestayId, ServiceStatus.INACTIVE);
+        long categoryCount = serviceCategoryRepository.countByHomestayId(homestayId);
+        long servicesWithMedia = mediaRepository.countDistinctOwnerIdsByHomestayIdAndOwnerType(
+                homestayId,
+                OwnerType.SERVICE
+        );
+        return new ManagerServicesOverviewResponse(
+                totalServices,
+                activeServices,
+                inactiveServices,
+                categoryCount,
+                servicesWithMedia
+        );
+    }
+
+    /**
+     * API-MGR-SVC-01: Danh sách dịch vụ cơ sở (đính kèm ảnh đại diện & danh sách media bằng 1 query batch)
      */
     @Transactional(readOnly = true)
     public PagedResult<ManagerServiceSummaryResponse> getServices(
@@ -60,10 +93,14 @@ public class ManagerServiceService {
                 .stream()
                 .collect(Collectors.toMap(ServiceCategory::getId, ServiceCategory::getName, (a, b) -> a));
 
+        List<Long> serviceIds = page.getContent().stream().map(Service::getId).toList();
+        Map<Long, List<ManagerMediaResponse>> mediaByServiceId = loadMediaByServiceIds(serviceIds);
+
         List<ManagerServiceSummaryResponse> items = page.getContent().stream()
                 .map(service -> ManagerServiceSummaryResponse.from(
                         service,
-                        categoryNames.getOrDefault(service.getCategoryId(), "Khác")
+                        categoryNames.getOrDefault(service.getCategoryId(), "Khác"),
+                        mediaByServiceId.getOrDefault(service.getId(), List.of())
                 ))
                 .toList();
 
@@ -177,7 +214,7 @@ public class ManagerServiceService {
                 .map(ServiceCategory::getName)
                 .orElse("Khác");
 
-        return ManagerServiceSummaryResponse.from(service, categoryName);
+        return ManagerServiceSummaryResponse.from(service, categoryName, loadServiceMedia(service.getId()));
     }
 
     /**
@@ -206,7 +243,7 @@ public class ManagerServiceService {
             String categoryName = serviceCategoryRepository.findById(service.getCategoryId())
                     .map(ServiceCategory::getName)
                     .orElse("Khác");
-            return ManagerServiceSummaryResponse.from(service, categoryName);
+            return ManagerServiceSummaryResponse.from(service, categoryName, loadServiceMedia(service.getId()));
         }
 
         if (request.categoryId() != null) {
@@ -280,7 +317,27 @@ public class ManagerServiceService {
                 .map(ServiceCategory::getName)
                 .orElse("Khác");
 
-        return ManagerServiceSummaryResponse.from(saved, categoryName);
+        return ManagerServiceSummaryResponse.from(saved, categoryName, loadServiceMedia(saved.getId()));
+    }
+
+    private List<ManagerMediaResponse> loadServiceMedia(Long serviceId) {
+        return mediaRepository.findByOwnerTypeAndOwnerIdOrderBySortOrderAsc(OwnerType.SERVICE, serviceId)
+                .stream()
+                .map(ManagerMediaResponse::from)
+                .toList();
+    }
+
+    private Map<Long, List<ManagerMediaResponse>> loadMediaByServiceIds(List<Long> serviceIds) {
+        if (serviceIds == null || serviceIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return mediaRepository.findByOwnerTypeAndOwnerIdInOrderBySortOrderAsc(OwnerType.SERVICE, serviceIds)
+                .stream()
+                .collect(Collectors.groupingBy(
+                        Media::getOwnerId,
+                        LinkedHashMap::new,
+                        Collectors.mapping(ManagerMediaResponse::from, Collectors.toList())
+                ));
     }
 
     private Long validateAndGetHomestayId(UserPrincipal principal) {

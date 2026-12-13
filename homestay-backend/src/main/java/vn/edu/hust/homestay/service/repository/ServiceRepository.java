@@ -41,6 +41,10 @@ public interface ServiceRepository extends JpaRepository<Service, Long> {
 
     boolean existsByCategoryIdAndHomestayId(Long categoryId, Long homestayId);
 
+    long countByHomestayId(Long homestayId);
+
+    long countByHomestayIdAndStatus(Long homestayId, ServiceStatus status);
+
     @Query("""
         SELECT s FROM Service s
         WHERE s.homestayId = :homestayId

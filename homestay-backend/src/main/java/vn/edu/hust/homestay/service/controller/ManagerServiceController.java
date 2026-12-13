@@ -28,6 +28,7 @@ import vn.edu.hust.homestay.common.response.PagedResult;
 import vn.edu.hust.homestay.service.dto.CreateManagerServiceRequest;
 import vn.edu.hust.homestay.service.dto.ManagerCreateServiceResponse;
 import vn.edu.hust.homestay.service.dto.ManagerServiceSummaryResponse;
+import vn.edu.hust.homestay.service.dto.ManagerServicesOverviewResponse;
 import vn.edu.hust.homestay.service.dto.UpdateManagerServiceRequest;
 import vn.edu.hust.homestay.service.entity.Service.ServiceStatus;
 import vn.edu.hust.homestay.service.service.ManagerServiceService;
@@ -81,6 +82,17 @@ public class ManagerServiceController {
                 .build();
 
         return ResponseEntity.ok(ApiResponse.ok(result.getItems(), meta));
+    }
+
+    /**
+     * Thống kê tổng quan dịch vụ toàn cơ sở (không phụ thuộc phân trang/bộ lọc hiện tại)
+     */
+    @Operation(summary = "Thống kê tổng quan dịch vụ toàn cơ sở")
+    @GetMapping("/summary")
+    public ResponseEntity<ApiResponse<ManagerServicesOverviewResponse>> getServicesOverview(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(managerServiceService.getServicesOverview(principal)));
     }
 
     /**

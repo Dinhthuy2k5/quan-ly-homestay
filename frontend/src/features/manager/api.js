@@ -597,6 +597,20 @@ export async function getManagerServicesApi({ status, categoryId, page = 0, size
 }
 
 /**
+ * Thống kê tổng quan dịch vụ toàn cơ sở (không phụ thuộc bộ lọc/phân trang hiện tại)
+ */
+export async function getManagerServicesOverviewApi() {
+  const res = await apiClient.get('/manager/services/summary');
+  return res.data?.data || {
+    totalServices: 0,
+    activeServices: 0,
+    inactiveServices: 0,
+    categoryCount: 0,
+    servicesWithMedia: 0,
+  };
+}
+
+/**
  * Lấy danh mục dịch vụ thuộc homestay để Manager xem và phân loại dịch vụ
  * API-MGR-CAT-01
  */

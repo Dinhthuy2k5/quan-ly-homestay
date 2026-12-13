@@ -1720,6 +1720,41 @@ export default function CustomerBookingDetailPage() {
                     ))}
                   </select>
                 </label>
+
+                {(() => {
+                  const selectedService = serviceCatalog.find((s) => String(s.id) === String(serviceIdInput));
+                  if (!selectedService) return null;
+                  const qty = Math.max(1, Number(serviceQuantityInput) || 1);
+                  return (
+                    <div className="flex items-start gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
+                      {selectedService.coverImageUrl && (
+                        <img
+                          src={fileUrl(selectedService.coverImageUrl)}
+                          alt={selectedService.name}
+                          className="h-16 w-20 shrink-0 rounded-lg border border-[var(--color-border)] object-cover"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span className="text-sm font-semibold text-[var(--color-ink)]">
+                            {selectedService.name}
+                          </span>
+                          <span className="text-xs font-bold text-[var(--color-primary)]">
+                            Tạm tính: {formatVnd(selectedService.unitPrice * qty)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+                          {formatVnd(selectedService.unitPrice)} / {selectedService.unit} × {qty}
+                        </p>
+                        {selectedService.description && (
+                          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--color-body)]">
+                            {selectedService.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <label className="block space-y-1.5 text-sm font-semibold text-[var(--color-ink)]">
                   <span>Phòng sử dụng dịch vụ <span className="text-rose-600">*</span></span>
                   <select required value={serviceRoomIdInput} onChange={(event) => setServiceRoomIdInput(event.target.value)} className="min-h-12 w-full rounded-xl border border-[var(--color-border)] bg-white px-3 text-sm font-normal outline-none focus:border-[var(--color-primary)]">

@@ -205,8 +205,8 @@ export default function ManagerDashboardPage() {
   return (
     <div className="mx-auto max-w-[1500px] space-y-5 pb-10">
       {/* ── Header & Quick Actions ── */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3.5 min-w-0">
+      <header className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5">
           <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
             <LayoutDashboard className="h-5 w-5" aria-hidden="true" />
           </div>
@@ -215,7 +215,7 @@ export default function ManagerDashboardPage() {
               <h1 className="text-2xl font-bold tracking-tight text-[var(--color-ink)]">
                 Trung tâm điều hành
               </h1>
-              <span className="rounded-full border border-[var(--color-border)] bg-white px-2.5 py-0.5 text-xs font-semibold text-[var(--color-body)]">
+              <span className="shrink-0 rounded-full border border-[var(--color-border)] bg-white px-2.5 py-0.5 text-xs font-semibold text-[var(--color-body)]">
                 Hôm nay, {formatDate(todayStr)}
               </span>
             </div>
@@ -226,36 +226,36 @@ export default function ManagerDashboardPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           <Link
             to="/manager/bookings/create"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--color-primary-hover)]"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--color-primary)] px-3.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[var(--color-primary-hover)]"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Đặt phòng hộ</span>
           </Link>
           <Link
             to="/manager/expenses/create"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-sm font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)]"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-border-strong)] bg-white px-3 text-sm font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)]"
           >
-            <Receipt className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
+            <Receipt className="h-4 w-4 shrink-0 text-[var(--color-muted)]" aria-hidden="true" />
             <span>Ghi chi phí</span>
           </Link>
           <Link
             to="/manager/reports"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-white px-3.5 text-sm font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-border)] bg-white px-3 text-sm font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]"
           >
-            <BarChart3 className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
+            <BarChart3 className="h-4 w-4 shrink-0 text-[var(--color-muted)]" aria-hidden="true" />
             <span>Báo cáo</span>
           </Link>
           <button
             type="button"
             onClick={() => setReload((v) => v + 1)}
             disabled={isRefreshing}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-white px-3.5 text-sm font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] disabled:opacity-50"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-border)] bg-white px-3 text-sm font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] disabled:opacity-50"
             title="Tải lại dữ liệu điều hành"
           >
-            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span className="hidden md:inline">Làm mới</span>
           </button>
         </div>

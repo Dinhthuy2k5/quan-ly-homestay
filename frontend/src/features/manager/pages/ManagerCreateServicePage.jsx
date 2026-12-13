@@ -1,24 +1,30 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  HelpCircle,
+  ImagePlus,
   Info,
   LoaderCircle,
   PlusCircle,
   ShieldCheck,
   Sparkles,
-  Tag,
-  X,
+  Trash2,
 } from 'lucide-react';
-import { createManagerServiceApi, getManagerServiceCategoriesApi } from '../api';
+import {
+  createManagerServiceApi,
+  getManagerServiceCategoriesApi,
+  uploadManagerMediaApi,
+} from '../api';
 import StatusBadge from '../../../components/ui/StatusBadge';
 import { formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
 
 const QUICK_UNITS = ['suất', 'lượt', 'ngày', 'người', 'giờ', 'chuyến', 'chiếc', 'set'];
+const MAX_SERVICE_MEDIA = 10;
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const ACCEPTED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export default function ManagerCreateServicePage() {
   const navigate = useNavigate();
@@ -34,14 +40,72 @@ export default function ManagerCreateServicePage() {
 
   const [categories, setCategories] = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
+  const [selectedFiles, setSelectedFiles] = useState([]);
+  const [mediaError, setMediaError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const fileInputRef = useRef(null);
+  const previewUrlsRef = useRef([]);
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // Giải phóng Object URL khi rời trang
+  useEffect(() => {
+    const urls = previewUrlsRef.current;
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  const addServiceImages = (files) => {
+    setMediaError('');
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    const remainingSlots = MAX_SERVICE_MEDIA - selectedFiles.length;
+    if (remainingSlots <= 0) {
+      setMediaError(`Mỗi dịch vụ chỉ hỗ trợ tối đa ${MAX_SERVICE_MEDIA} ảnh.`);
+      return;
+    }
+
+    const accepted = [];
+    for (const file of list) {
+      if (accepted.length >= remainingSlots) {
+        setMediaError(`Đã đạt giới hạn tối đa ${MAX_SERVICE_MEDIA} ảnh cho dịch vụ.`);
+        break;
+      }
+      if (!ACCEPTED_IMAGE_TYPES.has(file.type)) {
+        setMediaError(`${file.name}: chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP.`);
+        continue;
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        setMediaError(`${file.name}: tệp vượt quá giới hạn 5 MB.`);
+        continue;
+      }
+      const previewUrl = URL.createObjectURL(file);
+      previewUrlsRef.current.push(previewUrl);
+      accepted.push({
+        key: `${file.name}-${file.lastModified}-${Math.random()}`,
+        file,
+        previewUrl,
+      });
+    }
+    if (accepted.length > 0) {
+      setSelectedFiles((prev) => [...prev, ...accepted]);
+    }
+  };
+
+  const removeSelectedImage = (key) => {
+    setSelectedFiles((prev) => {
+      const target = prev.find((item) => item.key === key);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.key !== key);
+    });
+    setMediaError('');
+  };
+
   // Load Categories for homestay
   useEffect(() => {
     let isMounted = true;
-    setCategoriesLoading(true);
     getManagerServiceCategoriesApi()
       .then((data) => {
         if (isMounted) {
@@ -129,10 +193,34 @@ export default function ManagerCreateServicePage() {
         description: form.description?.trim() || undefined,
       });
 
+      // Tải lên danh sách ảnh đính kèm nếu người dùng đã chọn sẵn
+      let uploadedCount = 0;
+      let failedCount = 0;
+      for (let idx = 0; idx < selectedFiles.length; idx += 1) {
+        try {
+          await uploadManagerMediaApi({
+            ownerType: 'SERVICE',
+            ownerId: createdService.id,
+            file: selectedFiles[idx].file,
+            sortOrder: idx,
+          });
+          uploadedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+
+      const suffix =
+        selectedFiles.length === 0
+          ? ''
+          : failedCount > 0
+          ? ` (đã tải ${uploadedCount}/${selectedFiles.length} ảnh — bạn có thể bổ sung thêm trong mục Sửa)`
+          : ` kèm ${uploadedCount} ảnh minh họa`;
+
       // Redirect to services list with flash message
       navigate('/manager/services', {
         state: {
-          successMessage: `Đã khai báo dịch vụ "${createdService.name}" thành công.`,
+          successMessage: `Đã khai báo dịch vụ "${createdService.name}" thành công${suffix}.`,
         },
       });
     } catch (err) {
@@ -436,6 +524,106 @@ export default function ManagerCreateServicePage() {
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Card 3: Hình ảnh minh họa (Tùy chọn) */}
+          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] pb-3">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--color-ink)]">
+                  3. Hình ảnh minh họa <span className="font-normal normal-case text-[var(--color-muted)]">(Tùy chọn)</span>
+                </h2>
+                <p className="text-xs text-[var(--color-muted)] mt-0.5">
+                  Ảnh đầu tiên sẽ làm ảnh đại diện trên trang homestay và mục đặt dịch vụ của khách (tối đa {MAX_SERVICE_MEDIA} ảnh, mỗi ảnh ≤ 5 MB).
+                </p>
+              </div>
+              <span className="rounded-full bg-[var(--color-surface-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-body)]">
+                {selectedFiles.length}/{MAX_SERVICE_MEDIA} ảnh
+              </span>
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                addServiceImages(e.dataTransfer.files);
+              }}
+              className={`rounded-xl border-2 border-dashed p-5 text-center transition ${
+                dragging
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]'
+                  : 'border-[var(--color-border)] bg-[var(--color-surface)]'
+              }`}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                onChange={(e) => {
+                  addServiceImages(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <ImagePlus className="mx-auto h-7 w-7 text-[var(--color-muted)]" aria-hidden="true" />
+              <p className="mt-2 text-xs font-semibold text-[var(--color-ink)]">
+                Kéo thả ảnh dịch vụ vào đây hoặc chọn từ máy
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--color-muted)]">
+                Định dạng JPG, PNG, WEBP · tối đa 5 MB/ảnh
+              </p>
+              <button
+                type="button"
+                disabled={submitting || selectedFiles.length >= MAX_SERVICE_MEDIA}
+                onClick={() => fileInputRef.current?.click()}
+                className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-white px-3.5 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] disabled:opacity-50"
+              >
+                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Chọn ảnh từ máy</span>
+              </button>
+            </div>
+
+            {mediaError && (
+              <p role="alert" className="text-xs font-medium text-rose-600">
+                {mediaError}
+              </p>
+            )}
+
+            {selectedFiles.length > 0 && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {selectedFiles.map((item, idx) => (
+                  <div
+                    key={item.key}
+                    className="group relative overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="aspect-[4/3] w-full object-cover"
+                    />
+                    {idx === 0 && (
+                      <span className="absolute left-1.5 top-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        Ảnh bìa
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => removeSelectedImage(item.key)}
+                      title="Gỡ ảnh này"
+                      className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-white/90 text-rose-600 shadow-xs hover:bg-rose-600 hover:text-white transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

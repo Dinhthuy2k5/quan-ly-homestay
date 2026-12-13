@@ -4,22 +4,21 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  HelpCircle,
+  Image as ImageIcon,
   Info,
   LoaderCircle,
-  PauseCircle,
   Save,
   ShieldCheck,
   Sparkles,
-  Tag,
-  X,
 } from 'lucide-react';
 import {
   getManagerServiceCategoriesApi,
   getManagerServiceDetailApi,
   updateManagerServiceApi,
 } from '../api';
+import MediaManager from '../components/MediaManager';
 import StatusBadge from '../../../components/ui/StatusBadge';
+import { fileUrl } from '../../../lib/api/client';
 import { formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
 
@@ -44,6 +43,7 @@ export default function ManagerEditServicePage() {
   });
 
   const [categories, setCategories] = useState([]);
+  const [serviceMedia, setServiceMedia] = useState([]);
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -51,8 +51,6 @@ export default function ManagerEditServicePage() {
   // Load service detail and categories
   useEffect(() => {
     let isMounted = true;
-    setLoading(true);
-    setLoadError('');
 
     Promise.all([
       getManagerServiceDetailApi(serviceId),
@@ -60,6 +58,7 @@ export default function ManagerEditServicePage() {
     ])
       .then(([serviceData, categoriesData]) => {
         if (!isMounted) return;
+        setLoadError('');
         setCategories(categoriesData || []);
 
         if (serviceData) {
@@ -71,6 +70,7 @@ export default function ManagerEditServicePage() {
             description: serviceData.description || '',
             status: serviceData.status || 'ACTIVE',
           });
+          setServiceMedia(serviceData.media || []);
         }
       })
       .catch((err) => {
@@ -260,10 +260,11 @@ export default function ManagerEditServicePage() {
         </div>
       )}
 
-      {/* ── Main 2-Column Form Layout ───────────────────────────── */}
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Form Fields (2/3 width) */}
+      {/* ── Main 2-Column Layout ───────────────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left Column: Form Fields + Media Gallery (2/3 width) */}
         <div className="lg:col-span-2 space-y-6">
+          <form id="edit-service-form" onSubmit={handleSubmit} className="space-y-6">
           {/* Card 1: Thông tin cơ bản */}
           <div className="rounded-2xl border border-[var(--color-border)] bg-white p-6 shadow-sm space-y-5">
             <div className="border-b border-[var(--color-border-subtle)] pb-3">
@@ -558,11 +559,37 @@ export default function ManagerEditServicePage() {
               </label>
             </div>
           </div>
+          </form>
+
+          {/* Card 4: Hình ảnh dịch vụ (MediaManager dùng chung, lưu trực tiếp qua /manager/media) */}
+          <div className="rounded-2xl border border-[var(--color-border)] bg-white p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-subtle)] pb-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-[var(--color-ink)]">
+                  <ImageIcon className="h-4 w-4 text-[var(--color-primary)]" aria-hidden="true" />
+                  <span>4. Hình ảnh dịch vụ</span>
+                </h2>
+                <p className="text-xs text-[var(--color-muted)] mt-0.5">
+                  Hiển thị trên trang giới thiệu homestay và khi khách đặt thêm dịch vụ. Ảnh đầu tiên làm ảnh đại diện (tối đa 10 tệp).
+                </p>
+              </div>
+              <span className="rounded-full bg-[var(--color-surface-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-body)]">
+                {serviceMedia.length}/10 tệp
+              </span>
+            </div>
+
+            <MediaManager
+              ownerType="SERVICE"
+              ownerId={Number(serviceId)}
+              media={serviceMedia}
+              onChange={setServiceMedia}
+            />
+          </div>
         </div>
 
         {/* Right Column: Policies & Actions (1/3 width) */}
         <div className="space-y-6">
-          {/* Card 4: Thao tác & Điều hướng */}
+          {/* Card 5: Thao tác & Điều hướng */}
           <div className="rounded-2xl border border-[var(--color-border)] bg-white p-5 shadow-sm space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-muted)]">
               Thao tác
@@ -570,6 +597,7 @@ export default function ManagerEditServicePage() {
             <div className="space-y-2.5">
               <button
                 type="submit"
+                form="edit-service-form"
                 disabled={submitting}
                 className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-6 text-sm font-semibold text-white shadow-sm hover:bg-[var(--color-primary-hover)] active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
               >
@@ -606,6 +634,22 @@ export default function ManagerEditServicePage() {
               <StatusBadge type="service" status={form.status} />
             </div>
 
+            {serviceMedia[0] && (
+              <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-soft)]">
+                <img
+                  src={fileUrl(
+                    (serviceMedia.find((m) => m.mimeType?.startsWith('image/')) || serviceMedia[0]).url
+                  )}
+                  alt={form.name || 'Ảnh đại diện dịch vụ'}
+                  className="aspect-[16/10] w-full object-cover"
+                />
+                <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-[var(--color-muted)]">
+                  <span>Ảnh đại diện hiện tại</span>
+                  <span className="font-semibold text-[var(--color-ink)]">{serviceMedia.length} tệp</span>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3 text-xs text-[var(--color-muted)] leading-relaxed pt-2 border-t border-[var(--color-border-subtle)]">
               <div className="flex items-start gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -628,7 +672,7 @@ export default function ManagerEditServicePage() {
             </div>
           </div>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

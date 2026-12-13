@@ -23,4 +23,6 @@ public interface ServiceCategoryRepository extends JpaRepository<ServiceCategory
     boolean existsByHomestayIdAndNameAndIdNot(Long homestayId, String name, Long id);
 
     boolean existsByHomestayIdAndNameIgnoreCaseAndIdNot(Long homestayId, String name, Long id);
+
+    long countByHomestayId(Long homestayId);
 }

@@ -19,6 +19,9 @@ import vn.edu.hust.homestay.auth.repository.UserRepository;
 import vn.edu.hust.homestay.auth.security.JwtService;
 import vn.edu.hust.homestay.homestay.entity.Homestay;
 import vn.edu.hust.homestay.homestay.repository.HomestayRepository;
+import vn.edu.hust.homestay.media.entity.Media;
+import vn.edu.hust.homestay.media.entity.Media.OwnerType;
+import vn.edu.hust.homestay.media.repository.MediaRepository;
 import vn.edu.hust.homestay.service.entity.Service;
 import vn.edu.hust.homestay.service.entity.Service.ServiceStatus;
 import vn.edu.hust.homestay.service.entity.ServiceCategory;
@@ -45,6 +48,7 @@ class ManagerServiceTests {
     @Autowired private HomestayRepository homestayRepository;
     @Autowired private ServiceRepository serviceRepository;
     @Autowired private ServiceCategoryRepository serviceCategoryRepository;
+    @Autowired private MediaRepository mediaRepository;
     @Autowired private JwtService jwtService;
     @Autowired private JdbcTemplate jdbcTemplate;
 
@@ -916,5 +920,101 @@ class ManagerServiceTests {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success", is(false)))
                 .andExpect(jsonPath("$.error.code", is("CATEGORY_NOT_FOUND")));
+    }
+
+    @Test
+    @DisplayName("Ảnh dịch vụ: trả coverImageUrl và media ở Manager detail/list và Public services")
+    void serviceMedia_ReturnedInManagerAndPublicEndpoints() throws Exception {
+        Media img1 = new Media();
+        img1.setHomestayId(homestay1Id);
+        img1.setOwnerType(OwnerType.SERVICE);
+        img1.setOwnerId(svc1.getId());
+        img1.setUrl("/files/services/bbq-cover.jpg");
+        img1.setMimeType("image/jpeg");
+        img1.setSizeBytes(12345L);
+        img1.setCaption("Set nướng BBQ");
+        img1.setSortOrder(0);
+        img1.setUploadedBy(manager1.getId());
+        mediaRepository.saveAndFlush(img1);
+
+        Media img2 = new Media();
+        img2.setHomestayId(homestay1Id);
+        img2.setOwnerType(OwnerType.SERVICE);
+        img2.setOwnerId(svc1.getId());
+        img2.setUrl("/files/services/bbq-2.png");
+        img2.setMimeType("image/png");
+        img2.setSizeBytes(23456L);
+        img2.setCaption("Góc sân vườn");
+        img2.setSortOrder(1);
+        img2.setUploadedBy(manager1.getId());
+        mediaRepository.saveAndFlush(img2);
+
+        // Manager detail trả đủ coverImageUrl + 2 media đúng thứ tự
+        mockMvc.perform(get("/api/v1/manager/services/" + svc1.getId())
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.coverImageUrl", is("/files/services/bbq-cover.jpg")))
+                .andExpect(jsonPath("$.data.media", hasSize(2)))
+                .andExpect(jsonPath("$.data.media[0].url", is("/files/services/bbq-cover.jpg")))
+                .andExpect(jsonPath("$.data.media[1].url", is("/files/services/bbq-2.png")));
+
+        // Manager list trả coverImageUrl cho svc1
+        mockMvc.perform(get("/api/v1/manager/services")
+                        .param("categoryId", String.valueOf(cat1.getId()))
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.id == " + svc1.getId() + ")].coverImageUrl",
+                        contains("/files/services/bbq-cover.jpg")));
+
+        // Public catalog trả coverImageUrl và media cho svc1 (ACTIVE)
+        mockMvc.perform(get("/api/v1/public/homestays/" + homestay1Id + "/services"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.id == " + svc1.getId() + ")].coverImageUrl",
+                        contains("/files/services/bbq-cover.jpg")))
+                .andExpect(jsonPath("$.data[?(@.id == " + svc1.getId() + ")].media[0].url",
+                        contains("/files/services/bbq-cover.jpg")));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/manager/services/summary: trả chính xác thống kê toàn cơ sở và kiểm soát phân quyền")
+    void servicesOverview_ReturnsAccurateHomestayWideCounts() throws Exception {
+        Media img = new Media();
+        img.setHomestayId(homestay1Id);
+        img.setOwnerType(OwnerType.SERVICE);
+        img.setOwnerId(svc1.getId());
+        img.setUrl("/files/services/summary-check.jpg");
+        img.setMimeType("image/jpeg");
+        img.setSizeBytes(1000L);
+        img.setSortOrder(0);
+        img.setUploadedBy(manager1.getId());
+        mediaRepository.saveAndFlush(img);
+
+        long expectedTotal = serviceRepository.countByHomestayId(homestay1Id);
+        long expectedActive = serviceRepository.countByHomestayIdAndStatus(homestay1Id, ServiceStatus.ACTIVE);
+        long expectedInactive = serviceRepository.countByHomestayIdAndStatus(homestay1Id, ServiceStatus.INACTIVE);
+        long expectedCategories = serviceCategoryRepository.countByHomestayId(homestay1Id);
+        long expectedWithMedia = mediaRepository.countDistinctOwnerIdsByHomestayIdAndOwnerType(homestay1Id, OwnerType.SERVICE);
+
+        mockMvc.perform(get("/api/v1/manager/services/summary")
+                        .header("Authorization", "Bearer " + tokenMgr1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.totalServices", is((int) expectedTotal)))
+                .andExpect(jsonPath("$.data.activeServices", is((int) expectedActive)))
+                .andExpect(jsonPath("$.data.inactiveServices", is((int) expectedInactive)))
+                .andExpect(jsonPath("$.data.categoryCount", is((int) expectedCategories)))
+                .andExpect(jsonPath("$.data.servicesWithMedia", is((int) expectedWithMedia)));
+
+        // Customer bị chặn 403
+        mockMvc.perform(get("/api/v1/manager/services/summary")
+                        .header("Authorization", "Bearer " + tokenCustomer))
+                .andExpect(status().isForbidden());
+
+        // Manager chưa gán cơ sở trả 400
+        mockMvc.perform(get("/api/v1/manager/services/summary")
+                        .header("Authorization", "Bearer " + tokenUnassigned))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("HOMESTAY_NOT_ASSIGNED")));
     }
 }
