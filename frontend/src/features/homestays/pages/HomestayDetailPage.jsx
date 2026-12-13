@@ -77,6 +77,7 @@ export function HomestayDetailPage() {
   const [servicesLoading, setServicesLoading] = useState(true);
   const [servicesError, setServicesError] = useState('');
   const [selectedServiceCategory, setSelectedServiceCategory] = useState('ALL');
+  const [expandedRoomTypeIds, setExpandedRoomTypeIds] = useState({});
   const [previewService, setPreviewService] = useState(null);
   const [previewIndex, setPreviewIndex] = useState(0);
 
@@ -755,12 +756,115 @@ export function HomestayDetailPage() {
         </section>
 
         <section aria-labelledby="room-types-title" className="border-t border-[var(--color-border)] pt-8">
-          <h2 id="room-types-title" className="text-lg font-semibold text-[var(--color-ink)]">Các loại phòng</h2>
-          {roomTypesError ? <ErrorBanner message={roomTypesError} onRetry={retry} className="my-4" /> : roomTypes.length > 0 ? (
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <h2 id="room-types-title" className="text-xl font-semibold text-[var(--color-ink)]">
+              Các loại phòng &amp; tiện nghi đi kèm
+            </h2>
+            {roomTypes.length > 0 && (
+              <span className="text-xs text-[var(--color-muted)]">
+                {roomTypes.length} hạng phòng · Tiện nghi áp dụng đồng bộ theo từng loại
+              </span>
+            )}
+          </div>
+          {roomTypesError ? (
+            <ErrorBanner message={roomTypesError} onRetry={retry} className="my-4" />
+          ) : roomTypes.length > 0 ? (
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              {roomTypes.map((type) => <article key={type.id} className="rounded-2xl border border-[var(--color-border)] p-4"><h3 className="font-semibold text-[var(--color-ink)]">{type.name}</h3><p className="mt-1 text-sm text-[var(--color-muted)]">{type.description || 'Chưa có mô tả cho loại phòng này.'}</p></article>)}
+              {roomTypes.map((type) => {
+                const amenities = Array.isArray(type.amenities) ? type.amenities : [];
+                const isExpanded = Boolean(expandedRoomTypeIds[type.id]);
+                const displayedAmenities = isExpanded ? amenities : amenities.slice(0, 8);
+                const hiddenCount = Math.max(0, amenities.length - 8);
+                const isFiltered = roomTypeFilter === String(type.id);
+
+                return (
+                  <article
+                    key={type.id}
+                    className={`flex flex-col justify-between rounded-2xl border bg-white p-5 transition-all ${
+                      isFiltered
+                        ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]/20'
+                        : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[var(--color-ink)]">
+                          {type.name}
+                        </h3>
+                        {amenities.length > 0 && (
+                          <span className="rounded-full bg-[var(--color-surface-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-body)]">
+                            {amenities.length} tiện nghi
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-1.5 text-sm leading-relaxed text-[var(--color-muted)]">
+                        {type.description || 'Chưa có mô tả cho loại phòng này.'}
+                      </p>
+
+                      {/* Danh sách tiện nghi theo loại phòng */}
+                      <div className="mt-4 border-t border-[var(--color-border)] pt-3.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
+                          Tiện nghi đi kèm
+                        </p>
+                        {amenities.length > 0 ? (
+                          <div className="mt-2.5">
+                            <ul className="flex flex-wrap gap-1.5">
+                              {displayedAmenities.map((name) => {
+                                const Icon = getAmenityMeta(name).icon;
+                                return (
+                                  <li
+                                    key={name}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-xs font-medium text-[var(--color-body)]"
+                                  >
+                                    <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--color-muted)]" />
+                                    <span>{name}</span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                            {hiddenCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedRoomTypeIds((prev) => ({
+                                    ...prev,
+                                    [type.id]: !prev[type.id],
+                                  }))
+                                }
+                                className="mt-2.5 text-xs font-semibold text-[var(--color-primary)] hover:underline"
+                              >
+                                {isExpanded ? 'Thu gọn' : `Xem thêm ${hiddenCount} tiện nghi`}
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-xs italic text-[var(--color-muted)]">
+                            Chưa cập nhật danh sách tiện nghi.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-end border-t border-[var(--color-border)] pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoomTypeFilter(isFiltered ? '' : String(type.id));
+                          document.getElementById('rooms')?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className="text-xs font-semibold text-[var(--color-primary)] hover:underline"
+                      >
+                        {isFiltered ? 'Đang lọc hạng này · Bỏ lọc' : 'Xem các phòng hạng này →'}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
-          ) : <p className="mt-3 text-sm text-[var(--color-muted)]">Chưa có thông tin loại phòng.</p>}
+          ) : (
+            <p className="mt-3 text-sm text-[var(--color-muted)]">Chưa có thông tin loại phòng.</p>
+          )}
         </section>
 
         {/* Chính sách & Quy định lưu trú (API-PUB-POLICY-01) */}
