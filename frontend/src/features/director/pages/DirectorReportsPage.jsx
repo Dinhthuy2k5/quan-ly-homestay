@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { getDirectorHomestaysApi, getDirectorReportOverviewApi } from '../api';
 import DirectorFinanceReportView from '../components/DirectorFinanceReportView';
+import DirectorOccupancyReportView from '../components/DirectorOccupancyReportView';
 import {
   CARD_CLASS,
   DeltaBadge,
@@ -55,7 +56,7 @@ const REPORT_TABS = [
     label: 'Công suất toàn công ty',
     apiCode: 'API-REPORT-DIR-03',
     icon: PieChart,
-    ready: false,
+    ready: true,
   },
 ];
 
@@ -95,10 +96,15 @@ export function DirectorReportsPage() {
   const [prevReport, setPrevReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [financeLoading, setFinanceLoading] = useState(false);
+  const [occupancyLoading, setOccupancyLoading] = useState(false);
   const [error, setError] = useState('');
 
   const handleFinanceLoadingChange = useCallback((isBusy) => {
     setFinanceLoading(isBusy);
+  }, []);
+
+  const handleOccupancyLoadingChange = useCallback((isBusy) => {
+    setOccupancyLoading(isBusy);
   }, []);
 
   const handleTabChange = (nextTab) => {
@@ -233,7 +239,8 @@ export function DirectorReportsPage() {
   const selectedTabMeta = REPORT_TABS.find((t) => t.key === activeReportTab) || REPORT_TABS[0];
   const isCurrentTabBusy =
     (activeReportTab === 'overview' && loading) ||
-    (activeReportTab === 'finance' && financeLoading);
+    (activeReportTab === 'finance' && financeLoading) ||
+    (activeReportTab === 'occupancy' && occupancyLoading);
 
   return (
     <div className="mx-auto max-w-[1500px] space-y-5 pb-10">
@@ -320,24 +327,12 @@ export function DirectorReportsPage() {
           homestayOptions={homestayOptions}
           onLoadingChange={handleFinanceLoadingChange}
         />
-      ) : activeReportTab !== 'overview' ? (
-        <section className={`${CARD_CLASS} px-6 py-14 text-center space-y-3`}>
-          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[var(--color-surface-soft)] text-[var(--color-muted)]">
-            <PieChart className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <h2 className="text-base font-bold text-[var(--color-ink)]">{selectedTabMeta.label}</h2>
-          <p className="mx-auto max-w-md text-sm text-[var(--color-muted)]">
-            Phân hệ báo cáo <strong>{selectedTabMeta.apiCode}</strong> đang được triển khai ở bước tiếp theo.
-            Bạn có thể xem trước số liệu vận hành theo từng cơ sở ở tab Tổng quan toàn công ty.
-          </p>
-          <button
-            type="button"
-            onClick={() => handleTabChange('overview')}
-            className="inline-flex min-h-9 items-center rounded-xl bg-[var(--color-ink)] px-4 text-xs font-bold text-white transition hover:bg-black cursor-pointer"
-          >
-            Quay lại Tổng quan toàn công ty
-          </button>
-        </section>
+      ) : activeReportTab === 'occupancy' ? (
+        <DirectorOccupancyReportView
+          reloadKey={reloadKey}
+          homestayOptions={homestayOptions}
+          onLoadingChange={handleOccupancyLoadingChange}
+        />
       ) : (
         <>
           {/* ── Thanh lọc kỳ & cơ sở ── */}

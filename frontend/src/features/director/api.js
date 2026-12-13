@@ -237,3 +237,23 @@ export async function getDirectorReportFinanceApi({
   const res = await apiClient.get('/director/reports/finance', { params, signal });
   return res.data?.data || null;
 }
+
+/**
+ * API-REPORT-DIR-03 (GET): Báo cáo công suất theo ngày, theo hạng phòng và theo cơ sở toàn chuỗi.
+ */
+export async function getDirectorReportOccupancyApi({
+  fromDate,
+  toDate,
+  homestayId,
+  roomTypeId,
+  signal,
+} = {}) {
+  const params = {};
+  if (fromDate) params.fromDate = fromDate;
+  if (toDate) params.toDate = toDate;
+  if (homestayId) params.homestayId = Number(homestayId);
+  if (roomTypeId) params.roomTypeId = Number(roomTypeId);
+
+  const res = await apiClient.get('/director/reports/occupancy', { params, signal });
+  return res.data?.data || null;
+}

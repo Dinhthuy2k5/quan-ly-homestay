@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hust.homestay.common.exception.BusinessException;
 import vn.edu.hust.homestay.common.response.ApiResponse;
 import vn.edu.hust.homestay.report.dto.DirectorReportFinanceResponse;
+import vn.edu.hust.homestay.report.dto.DirectorReportOccupancyResponse;
 import vn.edu.hust.homestay.report.dto.DirectorReportOverviewResponse;
 import vn.edu.hust.homestay.report.service.DirectorReportService;
 
@@ -67,6 +68,26 @@ public class DirectorReportController {
                 parseDate(toDate),
                 parseOptionalId(homestayId, "INVALID_HOMESTAY_ID", "homestayId phải là số nguyên hợp lệ"),
                 parseOptionalId(categoryId, "INVALID_CATEGORY_ID", "categoryId phải là số nguyên hợp lệ")
+        )));
+    }
+
+    /**
+     * API-REPORT-DIR-03: Báo cáo công suất theo ngày, theo hạng phòng và theo từng cơ sở toàn chuỗi.
+     * Hỗ trợ lọc tùy chọn theo cơ sở (homestayId) và hạng phòng (roomTypeId).
+     */
+    @GetMapping("/occupancy")
+    @Operation(summary = "API-REPORT-DIR-03: Báo cáo công suất theo ngày & theo hạng phòng toàn chuỗi")
+    public ResponseEntity<ApiResponse<DirectorReportOccupancyResponse>> getOccupancy(
+            @RequestParam(required = false) String fromDate,
+            @RequestParam(required = false) String toDate,
+            @RequestParam(required = false) String homestayId,
+            @RequestParam(required = false) String roomTypeId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(directorReportService.getOccupancyReport(
+                parseDate(fromDate),
+                parseDate(toDate),
+                parseOptionalId(homestayId, "INVALID_HOMESTAY_ID", "homestayId phải là số nguyên hợp lệ"),
+                parseOptionalId(roomTypeId, "INVALID_ROOM_TYPE_ID", "roomTypeId phải là số nguyên hợp lệ")
         )));
     }
 

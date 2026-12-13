@@ -37,6 +37,7 @@ import vn.edu.hust.homestay.payment.repository.PaymentRepository;
 import vn.edu.hust.homestay.room.entity.Room;
 import vn.edu.hust.homestay.room.entity.Room.RoomStatus;
 import vn.edu.hust.homestay.room.repository.RoomRepository;
+import vn.edu.hust.homestay.room.repository.RoomTypeRepository;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -71,6 +72,7 @@ class DirectorReportTests {
     @Autowired private UserRepository userRepository;
     @Autowired private HomestayRepository homestayRepository;
     @Autowired private RoomRepository roomRepository;
+    @Autowired private RoomTypeRepository roomTypeRepository;
     @Autowired private BookingRepository bookingRepository;
     @Autowired private BookingRoomRepository bookingRoomRepository;
     @Autowired private BookingRoomNightRepository bookingRoomNightRepository;
@@ -643,5 +645,218 @@ class DirectorReportTests {
             expense.setCancellationReason("Cancelled in test");
         }
         return expenseRepository.saveAndFlush(expense);
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-03: tổng hợp công suất toàn chuỗi theo cơ sở, hạng phòng, từng ngày và đối soát khớp 100% MGR-03")
+    void occupancyAggregatesCompanyWideAndReconcilesWithManagerReport() throws Exception {
+        List<Room> maiChauRooms = roomRepository.findByHomestayIdAndStatus(
+                maiChauManager.getHomestayId(), RoomStatus.ACTIVE);
+        List<Room> mocChauRooms = roomRepository.findByHomestayIdAndStatus(
+                mocChauManager.getHomestayId(), RoomStatus.ACTIVE);
+        assertTrue(maiChauRooms.size() >= 2, "Cần ít nhất 2 phòng ACTIVE tại Mai Châu");
+        assertTrue(mocChauRooms.size() >= 1, "Cần ít nhất 1 phòng ACTIVE tại Mộc Châu");
+
+        // Tạo 1 cơ sở INACTIVE không có phòng/đơn để xác nhận vẫn xuất hiện trong byHomestay
+        Homestay inactiveHomestay = new Homestay();
+        inactiveHomestay.setName("Tam Ngung Occ " + UUID.randomUUID().toString().substring(0, 6));
+        inactiveHomestay.setProvince("Ninh Bình");
+        inactiveHomestay.setAddress("456 Tràng An");
+        inactiveHomestay.setHotlinePhone("0912345679");
+        inactiveHomestay.setStatus(HomestayStatus.INACTIVE);
+        inactiveHomestay = homestayRepository.saveAndFlush(inactiveHomestay);
+
+        // Kỳ 3 ngày [2047-06-10 .. 2047-06-12] hoàn toàn sạch dữ liệu seed
+        LocalDate fromDate = LocalDate.of(2047, 6, 10);
+        LocalDate toDate = LocalDate.of(2047, 6, 12);
+
+        // Mai Châu: 3 đêm-phòng hợp lệ (ngày 10: 2 phòng, ngày 11: 1 phòng, ngày 12: 0 phòng)
+        createBookingWithNights(maiChauManager, maiChauRooms.get(0), BookingStatus.CONFIRMED,
+                fromDate, fromDate.plusDays(2)); // đêm 10 & đêm 11 (200k x 2)
+        createBookingWithNights(maiChauManager, maiChauRooms.get(1), BookingStatus.CHECKED_IN,
+                fromDate, fromDate.plusDays(1)); // đêm 10 (200k)
+        // Đơn chưa duyệt không được tính công suất
+        createBookingWithNights(maiChauManager, maiChauRooms.get(1), BookingStatus.PENDING_APPROVAL,
+                toDate, toDate.plusDays(1));
+
+        // Mộc Châu: 1 đêm-phòng hợp lệ vào ngày 12
+        createBookingWithNights(mocChauManager, mocChauRooms.get(0), BookingStatus.CHECKED_OUT,
+                toDate, toDate.plusDays(1)); // đêm 12 (200k)
+
+        // 1. Gọi API-REPORT-DIR-03 toàn chuỗi
+        MvcResult companyRes = mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data.fromDate", is(fromDate.toString())))
+                .andExpect(jsonPath("$.data.toDate", is(toDate.toString())))
+                .andExpect(jsonPath("$.data.homestayId", nullValue()))
+                .andExpect(jsonPath("$.data.roomTypeId", nullValue()))
+                .andExpect(jsonPath("$.data.periodDays", is(3)))
+                .andExpect(jsonPath("$.data.occupiedRoomNights", is(4)))
+                .andExpect(jsonPath("$.data.bookedRoomValue", is(800_000)))
+                .andExpect(jsonPath("$.data.adr", is(200_000)))
+                .andExpect(jsonPath("$.data.byDate", hasSize(3)))
+                .andReturn();
+
+        JsonNode data = objectMapper.readTree(companyRes.getResponse().getContentAsString()).path("data");
+        long totalRooms = data.path("totalRooms").asLong();
+        assertEquals(totalRooms * 3L, data.path("capacityRoomNights").asLong());
+        assertEquals(totalRooms * 3L - 4L, data.path("vacantRoomNights").asLong());
+
+        // Kiểm tra byDate từng ngày: 10/06 = 2 phòng, 11/06 = 1 phòng, 12/06 = 1 phòng
+        JsonNode byDate = data.path("byDate");
+        assertEquals("2047-06-10", byDate.get(0).path("stayDate").asText());
+        assertEquals(2L, byDate.get(0).path("occupiedRooms").asLong());
+        assertEquals(400_000L, byDate.get(0).path("bookedRoomValue").asLong());
+        assertEquals("2047-06-11", byDate.get(1).path("stayDate").asText());
+        assertEquals(1L, byDate.get(1).path("occupiedRooms").asLong());
+        assertEquals("2047-06-12", byDate.get(2).path("stayDate").asText());
+        assertEquals(1L, byDate.get(2).path("occupiedRooms").asLong());
+
+        // Kiểm tra byHomestay giữ cả cơ sở INACTIVE và cộng dồn khớp tuyệt đối
+        JsonNode byHomestay = data.path("byHomestay");
+        boolean foundInactive = false;
+        long sumHomestayOccupied = 0L;
+        long sumHomestayRooms = 0L;
+        for (JsonNode hs : byHomestay) {
+            sumHomestayOccupied += hs.path("occupiedRoomNights").asLong();
+            sumHomestayRooms += hs.path("totalRooms").asLong();
+            if (hs.path("homestayId").asLong() == inactiveHomestay.getId()) {
+                foundInactive = true;
+                assertEquals("INACTIVE", hs.path("status").asText());
+                assertEquals(0L, hs.path("occupiedRoomNights").asLong());
+            }
+        }
+        assertTrue(foundInactive, "Cơ sở INACTIVE phải xuất hiện trong byHomestay");
+        assertEquals(4L, sumHomestayOccupied);
+        assertEquals(totalRooms, sumHomestayRooms);
+
+        // Kiểm tra byRoomType toàn chuỗi (roomTypeId = null) cộng dồn khớp tuyệt đối
+        JsonNode byRoomType = data.path("byRoomType");
+        assertTrue(byRoomType.isArray() && byRoomType.size() > 0);
+        long sumRtOccupied = 0L;
+        long sumRtRooms = 0L;
+        for (JsonNode rt : byRoomType) {
+            assertTrue(rt.path("roomTypeId").isNull(), "Toàn chuỗi gom theo tên nên roomTypeId = null");
+            sumRtOccupied += rt.path("occupiedRoomNights").asLong();
+            sumRtRooms += rt.path("totalRooms").asLong();
+        }
+        assertEquals(4L, sumRtOccupied);
+        assertEquals(totalRooms, sumRtRooms);
+
+        // 2. Đối soát lọc theo Mai Châu với API-REPORT-MGR-03 của Manager Mai Châu
+        MvcResult dirScoped = mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString())
+                        .param("homestayId", String.valueOf(maiChauManager.getHomestayId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.homestayCount", is(1)))
+                .andExpect(jsonPath("$.data.occupiedRoomNights", is(3)))
+                .andReturn();
+
+        MvcResult mgrRes = mockMvc.perform(get("/api/v1/manager/reports/occupancy")
+                        .header("Authorization", "Bearer " + maiChauManagerToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString()))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode dirScopedData = objectMapper.readTree(dirScoped.getResponse().getContentAsString()).path("data");
+        JsonNode mgrData = objectMapper.readTree(mgrRes.getResponse().getContentAsString()).path("data");
+        assertEquals(mgrData.path("totalRooms").asLong(), dirScopedData.path("totalRooms").asLong());
+        assertEquals(mgrData.path("activeRooms").asLong(), dirScopedData.path("activeRooms").asLong());
+        assertEquals(mgrData.path("capacityRoomNights").asLong(), dirScopedData.path("capacityRoomNights").asLong());
+        assertEquals(mgrData.path("occupiedRoomNights").asLong(), dirScopedData.path("occupiedRoomNights").asLong());
+        assertEquals(mgrData.path("vacantRoomNights").asLong(), dirScopedData.path("vacantRoomNights").asLong());
+        assertEquals(mgrData.path("occupancyRate").asDouble(), dirScopedData.path("occupancyRate").asDouble());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(
+                    mgrData.path("byDate").get(i).path("occupiedRooms").asLong(),
+                    dirScopedData.path("byDate").get(i).path("occupiedRooms").asLong());
+        }
+
+        // Khi lọc theo 1 cơ sở, byRoomType phải giữ nguyên roomTypeId thực tế
+        assertTrue(dirScopedData.path("byRoomType").size() > 0);
+        assertNotNull(dirScopedData.path("byRoomType").get(0).path("roomTypeId").asLong());
+        assertEquals(
+                maiChauManager.getHomestayId().longValue(),
+                dirScopedData.path("byRoomType").get(0).path("homestayId").asLong());
+    }
+
+    @Test
+    @DisplayName("API-REPORT-DIR-03: lọc theo roomTypeId, kiểm tra ràng buộc phạm vi, khoảng ngày và phân quyền")
+    void occupancyFiltersByRoomTypeAndEnforcesValidationAndAuthorization() throws Exception {
+        Long maiChauId = maiChauManager.getHomestayId();
+        Long mocChauId = mocChauManager.getHomestayId();
+        Long maiChauRtId = roomTypeRepository.findByHomestayIdOrderByNameAsc(maiChauId).get(0).getId();
+        Long mocChauRtId = roomTypeRepository.findByHomestayIdOrderByNameAsc(mocChauId).get(0).getId();
+
+        LocalDate fromDate = LocalDate.of(2047, 7, 1);
+        LocalDate toDate = LocalDate.of(2047, 7, 5);
+
+        // Lọc theo homestayId + roomTypeId hợp lệ -> trả đúng 1 hạng phòng & 1 cơ sở
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString())
+                        .param("homestayId", String.valueOf(maiChauId))
+                        .param("roomTypeId", String.valueOf(maiChauRtId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.homestayCount", is(1)))
+                .andExpect(jsonPath("$.data.byRoomType", hasSize(1)))
+                .andExpect(jsonPath("$.data.byRoomType[0].roomTypeId", is(maiChauRtId.intValue())))
+                .andExpect(jsonPath("$.data.byDate", hasSize(5)));
+
+        // Lọc chỉ theo roomTypeId (không truyền homestayId) -> tự khoanh vùng đúng cơ sở sở hữu hạng phòng
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString())
+                        .param("roomTypeId", String.valueOf(maiChauRtId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.homestayCount", is(1)))
+                .andExpect(jsonPath("$.data.byHomestay[0].homestayId", is(maiChauId.intValue())));
+
+        // roomTypeId thuộc Mộc Châu nhưng lọc homestayId Mai Châu -> 404 ROOM_TYPE_NOT_FOUND
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", fromDate.toString())
+                        .param("toDate", toDate.toString())
+                        .param("homestayId", String.valueOf(maiChauId))
+                        .param("roomTypeId", String.valueOf(mocChauRtId)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code", is("ROOM_TYPE_NOT_FOUND")));
+
+        // Khoảng ngày vượt quá 366 ngày -> 400 INVALID_DATE_RANGE
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("fromDate", "2046-01-01")
+                        .param("toDate", "2047-01-05"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_DATE_RANGE")));
+
+        // roomTypeId không hợp lệ -> 400 INVALID_ROOM_TYPE_ID
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + directorToken)
+                        .param("roomTypeId", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code", is("INVALID_ROOM_TYPE_ID")));
+
+        // Phân quyền: Manager / Admin / Customer bị 403, không token bị 401
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + maiChauManagerToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/director/reports/occupancy")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/director/reports/occupancy"))
+                .andExpect(status().isUnauthorized());
     }
 }

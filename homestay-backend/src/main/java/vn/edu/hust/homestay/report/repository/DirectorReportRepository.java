@@ -210,4 +210,181 @@ public interface DirectorReportRepository extends Repository<Booking, Long> {
             @Param("homestayId") Long homestayId,
             @Param("categoryId") Long categoryId
     );
+
+    /**
+     * API-REPORT-DIR-03 (Phần 1 - Công suất theo từng cơ sở homestay):
+     * Dùng bảng dẫn xuất độc lập cho rooms và booking_room_nights để tránh nhân bản dòng khi LEFT JOIN.
+     */
+    @Query(value = """
+            SELECT h.id AS homestayId,
+                   h.name AS name,
+                   h.province AS province,
+                   h.status AS status,
+                   COALESCE(rm.activeRooms, 0) AS activeRooms,
+                   COALESCE(rm.totalRooms, 0) AS totalRooms,
+                   COALESCE(occ.occupiedRoomNights, 0) AS occupiedRoomNights,
+                   COALESCE(occ.bookedRoomValue, 0) AS bookedRoomValue
+            FROM homestays h
+            LEFT JOIN (
+                SELECT r.homestay_id,
+                       SUM(CASE WHEN r.status = 'ACTIVE' THEN 1 ELSE 0 END) AS activeRooms,
+                       COUNT(*) AS totalRooms
+                FROM rooms r
+                WHERE (:effectiveHomestayId IS NULL OR r.homestay_id = :effectiveHomestayId)
+                  AND (:roomTypeId IS NULL OR r.room_type_id = :roomTypeId)
+                GROUP BY r.homestay_id
+            ) rm ON rm.homestay_id = h.id
+            LEFT JOIN (
+                SELECT b.homestay_id,
+                       COUNT(*) AS occupiedRoomNights,
+                       COALESCE(SUM(n.nightly_price), 0) AS bookedRoomValue
+                FROM booking_room_nights n
+                JOIN bookings b ON b.id = n.booking_id
+                JOIN rooms r ON r.id = n.room_id
+                WHERE b.status IN (:occupiedStatuses)
+                  AND n.stay_date BETWEEN :fromDate AND :toDate
+                  AND (:effectiveHomestayId IS NULL OR b.homestay_id = :effectiveHomestayId)
+                  AND (:roomTypeId IS NULL OR r.room_type_id = :roomTypeId)
+                GROUP BY b.homestay_id
+            ) occ ON occ.homestay_id = h.id
+            WHERE (:effectiveHomestayId IS NULL OR h.id = :effectiveHomestayId)
+            ORDER BY COALESCE(occ.occupiedRoomNights, 0) DESC,
+                     COALESCE(rm.totalRooms, 0) DESC,
+                     h.name ASC
+            """, nativeQuery = true)
+    List<DirectorOccupancyHomestayProjection> getOccupancyByHomestay(
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("effectiveHomestayId") Long effectiveHomestayId,
+            @Param("roomTypeId") Long roomTypeId,
+            @Param("occupiedStatuses") Collection<String> occupiedStatuses
+    );
+
+    /**
+     * API-REPORT-DIR-03 (Phần 2a - Công suất theo hạng phòng toàn chuỗi):
+     * Gom nhóm theo tên hạng phòng chuẩn hóa LOWER(TRIM(name)) giữa các cơ sở (roomTypeId = NULL).
+     */
+    @Query(value = """
+            SELECT NULL AS roomTypeId,
+                   MIN(TRIM(rt_stats.roomTypeName)) AS roomTypeName,
+                   NULL AS homestayId,
+                   NULL AS homestayName,
+                   COUNT(DISTINCT rt_stats.homestayId) AS homestayCount,
+                   COALESCE(SUM(rt_stats.activeRooms), 0) AS activeRooms,
+                   COALESCE(SUM(rt_stats.totalRooms), 0) AS totalRooms,
+                   COALESCE(SUM(rt_stats.occupiedRoomNights), 0) AS occupiedRoomNights,
+                   COALESCE(SUM(rt_stats.bookedRoomValue), 0) AS bookedRoomValue
+            FROM (
+                SELECT rt.id AS roomTypeId,
+                       rt.name AS roomTypeName,
+                       rt.homestay_id AS homestayId,
+                       COALESCE(rm.activeRooms, 0) AS activeRooms,
+                       COALESCE(rm.totalRooms, 0) AS totalRooms,
+                       COALESCE(occ.occupiedRoomNights, 0) AS occupiedRoomNights,
+                       COALESCE(occ.bookedRoomValue, 0) AS bookedRoomValue
+                FROM room_types rt
+                LEFT JOIN (
+                    SELECT r.room_type_id,
+                           SUM(CASE WHEN r.status = 'ACTIVE' THEN 1 ELSE 0 END) AS activeRooms,
+                           COUNT(*) AS totalRooms
+                    FROM rooms r
+                    GROUP BY r.room_type_id
+                ) rm ON rm.room_type_id = rt.id
+                LEFT JOIN (
+                    SELECT r.room_type_id,
+                           COUNT(*) AS occupiedRoomNights,
+                           COALESCE(SUM(n.nightly_price), 0) AS bookedRoomValue
+                    FROM booking_room_nights n
+                    JOIN bookings b ON b.id = n.booking_id
+                    JOIN rooms r ON r.id = n.room_id
+                    WHERE b.status IN (:occupiedStatuses)
+                      AND n.stay_date BETWEEN :fromDate AND :toDate
+                    GROUP BY r.room_type_id
+                ) occ ON occ.room_type_id = rt.id
+            ) rt_stats
+            GROUP BY LOWER(TRIM(rt_stats.roomTypeName))
+            ORDER BY occupiedRoomNights DESC, totalRooms DESC, roomTypeName ASC
+            """, nativeQuery = true)
+    List<DirectorOccupancyRoomTypeProjection> getOccupancyByRoomTypeCompanyWide(
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("occupiedStatuses") Collection<String> occupiedStatuses
+    );
+
+    /**
+     * API-REPORT-DIR-03 (Phần 2b - Công suất theo hạng phòng khi lọc theo homestayId hoặc roomTypeId):
+     * Giữ nguyên roomTypeId và homestayId thực tế để hỗ trợ lọc sâu từng hạng phòng.
+     */
+    @Query(value = """
+            SELECT rt.id AS roomTypeId,
+                   rt.name AS roomTypeName,
+                   rt.homestay_id AS homestayId,
+                   h.name AS homestayName,
+                   1 AS homestayCount,
+                   COALESCE(rm.activeRooms, 0) AS activeRooms,
+                   COALESCE(rm.totalRooms, 0) AS totalRooms,
+                   COALESCE(occ.occupiedRoomNights, 0) AS occupiedRoomNights,
+                   COALESCE(occ.bookedRoomValue, 0) AS bookedRoomValue
+            FROM room_types rt
+            JOIN homestays h ON h.id = rt.homestay_id
+            LEFT JOIN (
+                SELECT r.room_type_id,
+                       SUM(CASE WHEN r.status = 'ACTIVE' THEN 1 ELSE 0 END) AS activeRooms,
+                       COUNT(*) AS totalRooms
+                FROM rooms r
+                WHERE (:effectiveHomestayId IS NULL OR r.homestay_id = :effectiveHomestayId)
+                  AND (:roomTypeId IS NULL OR r.room_type_id = :roomTypeId)
+                GROUP BY r.room_type_id
+            ) rm ON rm.room_type_id = rt.id
+            LEFT JOIN (
+                SELECT r.room_type_id,
+                       COUNT(*) AS occupiedRoomNights,
+                       COALESCE(SUM(n.nightly_price), 0) AS bookedRoomValue
+                FROM booking_room_nights n
+                JOIN bookings b ON b.id = n.booking_id
+                JOIN rooms r ON r.id = n.room_id
+                WHERE b.status IN (:occupiedStatuses)
+                  AND n.stay_date BETWEEN :fromDate AND :toDate
+                  AND (:effectiveHomestayId IS NULL OR b.homestay_id = :effectiveHomestayId)
+                  AND (:roomTypeId IS NULL OR r.room_type_id = :roomTypeId)
+                GROUP BY r.room_type_id
+            ) occ ON occ.room_type_id = rt.id
+            WHERE (:effectiveHomestayId IS NULL OR rt.homestay_id = :effectiveHomestayId)
+              AND (:roomTypeId IS NULL OR rt.id = :roomTypeId)
+            ORDER BY COALESCE(occ.occupiedRoomNights, 0) DESC,
+                     COALESCE(rm.totalRooms, 0) DESC,
+                     rt.name ASC
+            """, nativeQuery = true)
+    List<DirectorOccupancyRoomTypeProjection> getOccupancyByRoomTypeScoped(
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("effectiveHomestayId") Long effectiveHomestayId,
+            @Param("roomTypeId") Long roomTypeId,
+            @Param("occupiedStatuses") Collection<String> occupiedStatuses
+    );
+
+    /**
+     * API-REPORT-DIR-03 (Phần 3 - Biến động công suất theo từng ngày lưu trú trong kỳ).
+     */
+    @Query(value = """
+            SELECT n.stay_date AS stayDate,
+                   COUNT(*) AS occupiedRooms,
+                   COALESCE(SUM(n.nightly_price), 0) AS bookedRoomValue
+            FROM booking_room_nights n
+            JOIN bookings b ON b.id = n.booking_id
+            JOIN rooms r ON r.id = n.room_id
+            WHERE b.status IN (:occupiedStatuses)
+              AND n.stay_date BETWEEN :fromDate AND :toDate
+              AND (:effectiveHomestayId IS NULL OR b.homestay_id = :effectiveHomestayId)
+              AND (:roomTypeId IS NULL OR r.room_type_id = :roomTypeId)
+            GROUP BY n.stay_date
+            ORDER BY n.stay_date ASC
+            """, nativeQuery = true)
+    List<DirectorOccupancyDateProjection> getOccupancyByDate(
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("effectiveHomestayId") Long effectiveHomestayId,
+            @Param("roomTypeId") Long roomTypeId,
+            @Param("occupiedStatuses") Collection<String> occupiedStatuses
+    );
 }
