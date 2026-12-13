@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   BedDouble,
   Plus,
@@ -54,6 +54,7 @@ function RoomCoverImage({ room, className }) {
 
 export function ManagerRoomsPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [rooms, setRooms] = useState([]);
   const [roomTypes, setRoomTypes] = useState([]);
@@ -65,7 +66,7 @@ export function ManagerRoomsPage() {
 
   // Filter state
   const [filterStatus, setFilterStatus] = useState('');
-  const [filterRoomType, setFilterRoomType] = useState('');
+  const [filterRoomType, setFilterRoomType] = useState(() => searchParams.get('roomTypeId') || '');
   const [searchKeyword, setSearchKeyword] = useState('');
   const [activeKeyword, setActiveKeyword] = useState('');
 
