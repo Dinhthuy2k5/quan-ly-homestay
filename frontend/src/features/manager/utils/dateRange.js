@@ -38,6 +38,19 @@ export function getPresetRange(preset) {
     const end = new Date(Date.UTC(year, month - 1, 0));
     return { fromDate: utcDateString(start), toDate: utcDateString(end) };
   }
+  if (preset === 'quarter') {
+    const quarterStartMonth = Math.floor((month - 1) / 3) * 3 + 1;
+    return {
+      fromDate: `${year}-${String(quarterStartMonth).padStart(2, '0')}-01`,
+      toDate: today,
+    };
+  }
+  if (preset === 'year') {
+    return { fromDate: `${year}-01-01`, toDate: today };
+  }
+  if (preset === 'all') {
+    return { fromDate: '', toDate: '' };
+  }
   return { fromDate: `${year}-${String(month).padStart(2, '0')}-01`, toDate: today };
 }
 

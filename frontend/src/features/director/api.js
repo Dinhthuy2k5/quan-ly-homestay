@@ -257,3 +257,82 @@ export async function getDirectorReportOccupancyApi({
   const res = await apiClient.get('/director/reports/occupancy', { params, signal });
   return res.data?.data || null;
 }
+
+/**
+ * API-DIR-EXP-01 (GET): Danh sách khoản chi toàn chuỗi (chỉ đọc) phục vụ kiểm toán của Giám đốc.
+ */
+export async function getDirectorExpensesApi({
+  homestayId,
+  categoryId,
+  status,
+  fromDate,
+  toDate,
+  page = 0,
+  size = 15,
+  sort = 'expenseDate,desc',
+  signal,
+} = {}) {
+  const params = { page, size, sort };
+  if (homestayId) params.homestayId = Number(homestayId);
+  if (categoryId) params.categoryId = Number(categoryId);
+  if (status && status !== 'ALL') params.status = status;
+  if (fromDate) params.fromDate = fromDate;
+  if (toDate) params.toDate = toDate;
+
+  const res = await apiClient.get('/director/expenses', { params, signal });
+  return {
+    items: Array.isArray(res.data?.data) ? res.data.data : [],
+    meta: res.data?.meta || {
+      page,
+      size,
+      totalElements: 0,
+      totalPages: 0,
+      first: true,
+      last: true,
+    },
+  };
+}
+
+/**
+ * API-DIR-EXP-02 (GET): Tổng hợp số lượng và số tiền hiệu lực / đã hủy theo bộ lọc kiểm toán hiện tại.
+ */
+export async function getDirectorExpensesSummaryApi({
+  homestayId,
+  categoryId,
+  fromDate,
+  toDate,
+  signal,
+} = {}) {
+  const params = {};
+  if (homestayId) params.homestayId = Number(homestayId);
+  if (categoryId) params.categoryId = Number(categoryId);
+  if (fromDate) params.fromDate = fromDate;
+  if (toDate) params.toDate = toDate;
+
+  const res = await apiClient.get('/director/expenses/summary', { params, signal });
+  return res.data?.data || {
+    totalCount: 0,
+    activeCount: 0,
+    cancelledCount: 0,
+    activeAmount: 0,
+    cancelledAmount: 0,
+  };
+}
+
+/**
+ * API-DIR-EXP-03 (GET): Danh mục chi phí theo cơ sở (hoặc toàn chuỗi) phục vụ lọc kiểm toán.
+ */
+export async function getDirectorExpenseCategoriesApi({ homestayId, signal } = {}) {
+  const params = {};
+  if (homestayId) params.homestayId = Number(homestayId);
+  const res = await apiClient.get('/director/expenses/categories', { params, signal });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+}
+
+/**
+ * API-DIR-EXP-AUDIT-01 (GET): Lịch sử tạo / chỉnh sửa / hủy (append-only audit log) của một khoản chi.
+ */
+export async function getDirectorExpenseHistoryApi(expenseId, { signal } = {}) {
+  const res = await apiClient.get(`/director/expenses/${expenseId}/history`, { signal });
+  return Array.isArray(res.data?.data) ? res.data.data : [];
+}

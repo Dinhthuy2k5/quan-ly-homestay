@@ -45,6 +45,7 @@ import DirectorHomestaysPage from './features/director/pages/DirectorHomestaysPa
 import DirectorPriceRequestsPage from './features/director/pages/DirectorPriceRequestsPage';
 import DirectorPoliciesPage from './features/director/pages/DirectorPoliciesPage';
 import DirectorReportsPage from './features/director/pages/DirectorReportsPage';
+import DirectorExpensesPage from './features/director/pages/DirectorExpensesPage';
 import AdminLayout from './features/admin/layouts/AdminLayout';
 import AdminUsersPage from './features/admin/pages/AdminUsersPage';
 
@@ -172,6 +173,7 @@ export function App() {
               <Route path="reports" element={<DirectorReportsPage />} />
               <Route path="homestays" element={<DirectorHomestaysPage />} />
               <Route path="price-requests" element={<DirectorPriceRequestsPage />} />
+              <Route path="expenses" element={<DirectorExpensesPage />} />
               <Route path="policies" element={<DirectorPoliciesPage />} />
             </Route>
 

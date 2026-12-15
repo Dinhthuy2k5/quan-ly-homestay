@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowDownLeft,
@@ -786,7 +787,22 @@ export function DirectorFinanceReportView({
             </span>
           </div>
 
-          <div className="mt-4 flex-1">
+          <div className="mt-3 flex justify-end">
+            <Link
+              to={`/director/expenses?${new URLSearchParams({
+                ...(appliedFilters.fromDate ? { fromDate: appliedFilters.fromDate } : {}),
+                ...(appliedFilters.toDate ? { toDate: appliedFilters.toDate } : {}),
+                ...(selectedHomestayId ? { homestayId: selectedHomestayId } : {}),
+                ...(selectedCategoryId ? { categoryId: selectedCategoryId } : {}),
+              }).toString()}`}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary)] hover:underline"
+            >
+              <span>Kiểm toán chi tiết phiếu chi</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+
+          <div className="mt-3 flex-1">
             {loading ? (
               <div className="space-y-3">
                 {[0, 1, 2].map((i) => (

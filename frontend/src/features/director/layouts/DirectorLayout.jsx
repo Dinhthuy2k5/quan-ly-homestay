@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { BarChart3, Building2, ChevronRight, CircleDollarSign, ScrollText, ShieldCheck } from 'lucide-react';
+import { BarChart3, Building2, ChevronRight, CircleDollarSign, FileSearch, ScrollText, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../auth/context/useAuth';
 
 const DIRECTOR_NAV_ITEMS = [
@@ -20,6 +20,12 @@ const DIRECTOR_NAV_ITEMS = [
     to: '/director/price-requests',
     label: 'Phê duyệt giá',
     icon: CircleDollarSign,
+    end: false,
+  },
+  {
+    to: '/director/expenses',
+    label: 'Kiểm toán chi phí',
+    icon: FileSearch,
     end: false,
   },
   {

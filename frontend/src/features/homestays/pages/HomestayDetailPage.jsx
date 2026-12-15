@@ -343,11 +343,10 @@ export function HomestayDetailPage() {
                 role="tab"
                 aria-selected={selectedServiceCategory === 'ALL'}
                 onClick={() => setSelectedServiceCategory('ALL')}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  selectedServiceCategory === 'ALL'
-                    ? 'bg-[var(--color-ink)] text-white shadow-xs'
-                    : 'border border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]'
-                }`}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${selectedServiceCategory === 'ALL'
+                  ? 'bg-[var(--color-ink)] text-white shadow-xs'
+                  : 'border border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]'
+                  }`}
               >
                 Tất cả ({services.length})
               </button>
@@ -360,11 +359,10 @@ export function HomestayDetailPage() {
                     role="tab"
                     aria-selected={isSelected}
                     onClick={() => setSelectedServiceCategory(cat.name)}
-                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                      isSelected
-                        ? 'bg-[var(--color-ink)] text-white shadow-xs'
-                        : 'border border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]'
-                    }`}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${isSelected
+                      ? 'bg-[var(--color-ink)] text-white shadow-xs'
+                      : 'border border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]'
+                      }`}
                   >
                     {cat.name} ({cat.count})
                   </button>
@@ -461,8 +459,8 @@ export function HomestayDetailPage() {
             const fallbackImgs = imgs.length > 0
               ? imgs
               : previewService.coverImageUrl
-              ? [{ url: previewService.coverImageUrl, caption: previewService.name }]
-              : [];
+                ? [{ url: previewService.coverImageUrl, caption: previewService.name }]
+                : [];
             const currentImg = fallbackImgs[previewIndex] || fallbackImgs[0];
             if (!currentImg) return null;
             return (
@@ -780,11 +778,10 @@ export function HomestayDetailPage() {
                 return (
                   <article
                     key={type.id}
-                    className={`flex flex-col justify-between rounded-2xl border bg-white p-5 transition-all ${
-                      isFiltered
-                        ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]/20'
-                        : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
-                    }`}
+                    className={`flex flex-col justify-between rounded-2xl border bg-white p-5 transition-all ${isFiltered
+                      ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]/20'
+                      : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
+                      }`}
                   >
                     <div>
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -914,7 +911,7 @@ export function HomestayDetailPage() {
                     </span>
                   ) : (
                     <span className="font-semibold text-emerald-700">
-                      (Đủ chỗ cho {guestCount} khách)
+                      {/* (Đủ chỗ cho {guestCount} khách) */}
                     </span>
                   )}
                 </div>
