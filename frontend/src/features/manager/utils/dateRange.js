@@ -48,6 +48,9 @@ export function getPresetRange(preset) {
   if (preset === 'year') {
     return { fromDate: `${year}-01-01`, toDate: today };
   }
+  if (preset === 'next30Days') {
+    return { fromDate: today, toDate: shiftDate(today, 29) };
+  }
   if (preset === 'all') {
     return { fromDate: '', toDate: '' };
   }

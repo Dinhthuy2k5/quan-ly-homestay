@@ -1,9 +1,25 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { BarChart3, Building2, ChevronRight, CircleDollarSign, FileSearch, ScrollText, ShieldCheck } from 'lucide-react';
+import {
+  BarChart3,
+  Building2,
+  ChevronRight,
+  CircleDollarSign,
+  FileSearch,
+  LayoutDashboard,
+  ScrollText,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../../auth/context/useAuth';
+import { getDirectorPriceRequestsApi } from '../api';
 
 const DIRECTOR_NAV_ITEMS = [
+  {
+    to: '/director/dashboard',
+    label: 'Trung tâm điều hành',
+    icon: LayoutDashboard,
+    end: false,
+  },
   {
     to: '/director/reports',
     label: 'Báo cáo công ty',
@@ -21,6 +37,7 @@ const DIRECTOR_NAV_ITEMS = [
     label: 'Phê duyệt giá',
     icon: CircleDollarSign,
     end: false,
+    showPendingBadge: true,
   },
   {
     to: '/director/expenses',
@@ -38,6 +55,26 @@ const DIRECTOR_NAV_ITEMS = [
 
 export function DirectorLayout() {
   const { user } = useAuth();
+  const [pendingPriceCount, setPendingPriceCount] = useState(0);
+
+  // Nạp số yêu cầu giá đang chờ duyệt để hiển thị badge trên sidebar và tự cập nhật khi duyệt/từ chối
+  useEffect(() => {
+    let active = true;
+    const fetchPendingCount = () => {
+      getDirectorPriceRequestsApi({ status: 'PENDING_APPROVAL', page: 0, size: 1 })
+        .then((res) => {
+          if (active) setPendingPriceCount(res?.meta?.totalElements ?? 0);
+        })
+        .catch(() => {});
+    };
+
+    fetchPendingCount();
+    window.addEventListener('director:pending-price-changed', fetchPendingCount);
+    return () => {
+      active = false;
+      window.removeEventListener('director:pending-price-changed', fetchPendingCount);
+    };
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -71,6 +108,11 @@ export function DirectorLayout() {
             >
               <item.icon className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{item.label}</span>
+              {item.showPendingBadge && pendingPriceCount > 0 && (
+                <span className="ml-0.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                  {pendingPriceCount > 99 ? '99+' : pendingPriceCount}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -134,14 +176,21 @@ export function DirectorLayout() {
                         />
                         <span>{item.label}</span>
                       </div>
-                      <ChevronRight
-                        className={`h-4 w-4 transition-transform ${
-                          isActive
-                            ? 'text-[var(--color-primary)] opacity-100 translate-x-0.5'
-                            : 'text-[var(--color-muted)] opacity-0 group-hover:opacity-60'
-                        }`}
-                        aria-hidden="true"
-                      />
+                      <div className="flex items-center gap-1.5">
+                        {item.showPendingBadge && pendingPriceCount > 0 && (
+                          <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {pendingPriceCount > 99 ? '99+' : pendingPriceCount}
+                          </span>
+                        )}
+                        <ChevronRight
+                          className={`h-4 w-4 transition-transform ${
+                            isActive
+                              ? 'text-[var(--color-primary)] opacity-100 translate-x-0.5'
+                              : 'text-[var(--color-muted)] opacity-0 group-hover:opacity-60'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
                     </>
                   )}
                 </NavLink>

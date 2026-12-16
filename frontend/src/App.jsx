@@ -41,6 +41,7 @@ import ManagerDashboardPage from './features/manager/pages/ManagerDashboardPage'
 import ManagerRoomCalendarPage from './features/manager/pages/ManagerRoomCalendarPage';
 import ManagerReportOverviewPage from './features/manager/pages/ManagerReportOverviewPage';
 import DirectorLayout from './features/director/layouts/DirectorLayout';
+import DirectorDashboardPage from './features/director/pages/DirectorDashboardPage';
 import DirectorHomestaysPage from './features/director/pages/DirectorHomestaysPage';
 import DirectorPriceRequestsPage from './features/director/pages/DirectorPriceRequestsPage';
 import DirectorPoliciesPage from './features/director/pages/DirectorPoliciesPage';
@@ -169,7 +170,8 @@ export function App() {
                 </ProtectedRoute>
               }
             >
-              <Route index element={<Navigate to="reports" replace />} />
+              <Route index element={<Navigate to="dashboard" replace />} />
+              <Route path="dashboard" element={<DirectorDashboardPage />} />
               <Route path="reports" element={<DirectorReportsPage />} />
               <Route path="homestays" element={<DirectorHomestaysPage />} />
               <Route path="price-requests" element={<DirectorPriceRequestsPage />} />

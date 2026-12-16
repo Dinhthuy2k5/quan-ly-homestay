@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   Banknote,
   CreditCard,
-  Filter,
   Info,
   Landmark,
   Receipt,
@@ -19,7 +18,6 @@ import {
   displayPeriod,
   getPresetRange,
   getPreviousPeriod,
-  inclusiveDays,
 } from '../../manager/utils/dateRange';
 import { formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
@@ -50,17 +48,20 @@ function formatSignedVnd(amount) {
  */
 export function DirectorFinanceReportView({
   reloadKey = 0,
-  homestayOptions = [],
+  appliedFilters: externalFilters,
+  selectedHomestayId = '',
+  onSelectHomestay,
   onLoadingChange,
+  onReportLoaded,
 }) {
-  const initialRange = useMemo(() => getPresetRange('month'), []);
+  const fallbackRange = useMemo(() => getPresetRange('month'), []);
+  const appliedFilters = externalFilters || fallbackRange;
 
-  const [filters, setFilters] = useState(initialRange);
-  const [appliedFilters, setAppliedFilters] = useState(initialRange);
-  const [preset, setPreset] = useState('month');
-  const [selectedHomestayId, setSelectedHomestayId] = useState('');
-  const [selectedCategoryId, setSelectedCategoryId] = useState('');
-  const [selectedCategoryName, setSelectedCategoryName] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState({ homestayId: '', id: '', name: '' });
+  const selectedCategoryId =
+    categoryFilter.homestayId === selectedHomestayId ? categoryFilter.id : '';
+  const selectedCategoryName =
+    categoryFilter.homestayId === selectedHomestayId ? categoryFilter.name : '';
 
   const [report, setReport] = useState(null);
   const [prevReport, setPrevReport] = useState(null);
@@ -108,6 +109,7 @@ export function DirectorFinanceReportView({
         if (!signal.aborted) {
           setReport(currentData);
           setPrevReport(prevData);
+          onReportLoaded?.(currentData);
         }
       } catch (requestError) {
         if (!signal.aborted) {
@@ -120,40 +122,11 @@ export function DirectorFinanceReportView({
 
     fetchFinanceReport();
     return () => controller.abort();
-  }, [appliedFilters, prevRange, selectedHomestayId, selectedCategoryId, reloadKey, localReload]);
+  }, [appliedFilters, prevRange, selectedHomestayId, selectedCategoryId, reloadKey, localReload, onReportLoaded]);
 
-  const choosePreset = (nextPreset) => {
-    const nextRange = getPresetRange(nextPreset);
-    setFilters(nextRange);
-    setAppliedFilters(nextRange);
-    setPreset(nextPreset);
-    setError('');
-  };
-
-  const updateDate = (event) => {
-    setFilters((current) => ({ ...current, [event.target.name]: event.target.value }));
-    setPreset('custom');
-  };
-
-  const applyDateFilters = (event) => {
-    event.preventDefault();
-    if (!filters.fromDate || !filters.toDate) {
-      setError('Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.');
-      return;
-    }
-    if (filters.fromDate > filters.toDate) {
-      setError('Ngày bắt đầu không được sau ngày kết thúc.');
-      return;
-    }
-    setError('');
-    setAppliedFilters({ ...filters });
-  };
-
-  /** Khi đổi homestayId phải xóa categoryId cũ vì mỗi cơ sở có danh mục chi phí riêng. */
   const handleHomestayChange = (nextHomestayId) => {
-    setSelectedHomestayId(nextHomestayId);
-    setSelectedCategoryId('');
-    setSelectedCategoryName('');
+    setCategoryFilter({ homestayId: nextHomestayId || '', id: '', name: '' });
+    onSelectHomestay?.(nextHomestayId || '');
   };
 
   /** Bấm vào 1 danh mục chi phí khi đang lọc 1 cơ sở để bật/tắt lọc categoryId. */
@@ -161,20 +134,20 @@ export function DirectorFinanceReportView({
     if (!item?.categoryId) return;
     const idStr = String(item.categoryId);
     if (selectedCategoryId === idStr) {
-      setSelectedCategoryId('');
-      setSelectedCategoryName('');
+      setCategoryFilter({ homestayId: selectedHomestayId, id: '', name: '' });
     } else {
-      setSelectedCategoryId(idStr);
-      setSelectedCategoryName(item.categoryName || '');
+      setCategoryFilter({
+        homestayId: selectedHomestayId,
+        id: idStr,
+        name: item.categoryName || '',
+      });
     }
   };
 
-  // Biến dẫn xuất
-  const effectiveFrom = report?.fromDate || appliedFilters.fromDate;
-  const effectiveTo = report?.toDate || appliedFilters.toDate;
-  const periodLabel = displayPeriod(effectiveFrom, effectiveTo);
-  const prevPeriodLabel = prevRange ? displayPeriod(prevRange.fromDate, prevRange.toDate) : '';
-  const days = inclusiveDays(effectiveFrom, effectiveTo);
+  const periodLabel = displayPeriod(
+    report?.fromDate || appliedFilters.fromDate,
+    report?.toDate || appliedFilters.toDate
+  );
 
   const revenue = report?.revenue ?? 0;
   const grossReceipts = report?.grossReceipts ?? 0;
@@ -190,15 +163,13 @@ export function DirectorFinanceReportView({
   const expensesByCategory = useMemo(() => report?.expensesByCategory ?? [], [report]);
   const receiptsByPaymentMethod = useMemo(() => report?.receiptsByPaymentMethod ?? [], [report]);
 
-  const selectedHomestayObj = useMemo(() => {
-    if (!selectedHomestayId) return null;
-    const numericId = Number(selectedHomestayId);
-    return (
-      homestayOptions.find((h) => Number(h.id) === numericId) ||
-      byHomestay.find((h) => Number(h.homestayId) === numericId) ||
-      null
-    );
-  }, [selectedHomestayId, homestayOptions, byHomestay]);
+  const maxFinanceBar = useMemo(() => {
+    let maxVal = 0;
+    for (const item of byHomestay) {
+      maxVal = Math.max(maxVal, Number(item.revenue || 0), Number(item.expense || 0));
+    }
+    return maxVal;
+  }, [byHomestay]);
 
   const hasAnyActivity = Boolean(
     report && (report.receiptCount > 0 || report.refundCount > 0 || report.expenseCount > 0)
@@ -206,141 +177,25 @@ export function DirectorFinanceReportView({
 
   return (
     <div className="space-y-5">
-      {/* ── Thanh bộ lọc kỳ & cơ sở ── */}
-      <section className={`${CARD_CLASS} px-4 py-3.5 sm:px-5 space-y-3`} aria-label="Bộ lọc báo cáo tài chính toàn công ty">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chọn nhanh kỳ báo cáo">
-            {[
-              ['today', 'Hôm nay'],
-              ['week', 'Tuần này'],
-              ['month', 'Tháng này'],
-              ['lastMonth', 'Tháng trước'],
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => choosePreset(value)}
-                disabled={loading}
-                aria-pressed={preset === value}
-                className={`min-h-9 rounded-full border px-3.5 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
-                  preset === value
-                    ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-white'
-                    : 'border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-body)]">
-              <Filter className="h-3.5 w-3.5 text-[var(--color-muted)]" aria-hidden="true" />
-              <span className="sr-only">Lọc theo cơ sở homestay</span>
-              <select
-                value={selectedHomestayId}
-                onChange={(e) => handleHomestayChange(e.target.value)}
-                disabled={loading}
-                aria-label="Lọc theo cơ sở homestay"
-                className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-semibold text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60 cursor-pointer"
-              >
-                <option value="">Tất cả cơ sở ({homestayOptions.length || byHomestay.length || 0})</option>
-                {homestayOptions.map((hs) => (
-                  <option key={hs.id} value={String(hs.id)}>
-                    {hs.name} {hs.status === 'INACTIVE' ? '(Tạm ngừng)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <form onSubmit={applyDateFilters} className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center text-xs font-semibold text-[var(--color-body)]">
-                <span className="sr-only">Từ ngày</span>
-                <input
-                  type="date"
-                  name="fromDate"
-                  value={filters.fromDate}
-                  onChange={updateDate}
-                  disabled={loading}
-                  className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
-                />
-              </label>
-              <span className="text-xs text-[var(--color-muted)]" aria-hidden="true">→</span>
-              <label className="inline-flex items-center text-xs font-semibold text-[var(--color-body)]">
-                <span className="sr-only">Đến ngày</span>
-                <input
-                  type="date"
-                  name="toDate"
-                  value={filters.toDate}
-                  onChange={updateDate}
-                  disabled={loading}
-                  className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loading}
-                className="min-h-9 rounded-xl bg-[var(--color-ink)] px-4 text-xs font-bold text-white transition hover:bg-black disabled:opacity-50 cursor-pointer"
-              >
-                Áp dụng
-              </button>
-            </form>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2.5 text-xs text-[var(--color-muted)]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span>
-              Kỳ đang xem: <strong className="font-semibold text-[var(--color-ink)]">{periodLabel}</strong>
-              {' '}({days} ngày)
-              {prevPeriodLabel && (
-                <>
-                  {' '}· So sánh với <span className="font-medium text-[var(--color-body)]">{prevPeriodLabel}</span>
-                </>
-              )}
-            </span>
-
-            {selectedHomestayId && (
-              <button
-                type="button"
-                onClick={() => handleHomestayChange('')}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--color-primary-disabled)] bg-[var(--color-primary-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-90 cursor-pointer"
-              >
-                <span>Cơ sở: {selectedHomestayObj?.name || `#${selectedHomestayId}`}</span>
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            )}
-
-            {selectedCategoryId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategoryId('');
-                  setSelectedCategoryName('');
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
-              >
-                <span>Danh mục chi: {selectedCategoryName || `#${selectedCategoryId}`}</span>
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          <span className="hidden sm:inline">
-            Thực thu (payments CONFIRMED giờ VN) · Chi phí hiệu lực (expenses chưa hủy).
-          </span>
-        </div>
-
-        {selectedCategoryId && (
-          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
+      {/* ── Nhãn lọc danh mục chi phí (chỉ hiện khi đang lọc sâu 1 danh mục) ── */}
+      {selectedCategoryId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/75 px-4 py-2.5 text-xs text-amber-950">
+          <span className="flex items-start gap-2">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
             <span>
-              Đang lọc chi phí theo riêng danh mục <strong>{selectedCategoryName || `#${selectedCategoryId}`}</strong> —
-              tiền thực thu vẫn tính toàn kỳ của phạm vi cơ sở nên chỉ số lợi nhuận chỉ phản ánh phần chi phí thuộc danh mục này.
+              Đang lọc chi phí riêng danh mục <strong>{selectedCategoryName || `#${selectedCategoryId}`}</strong> — thực thu vẫn tính toàn kỳ của cơ sở.
             </span>
-          </div>
-        )}
-      </section>
+          </span>
+          <button
+            type="button"
+            onClick={() => setCategoryFilter({ homestayId: selectedHomestayId, id: '', name: '' })}
+            className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+          >
+            <span>Bỏ lọc danh mục</span>
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* ── Banner lỗi ── */}
       {error && (
@@ -499,6 +354,68 @@ export function DirectorFinanceReportView({
           </div>
         </div>
       </section>
+
+      {/* ── Biểu đồ so sánh Doanh thu – Chi phí – Lợi nhuận giữa các cơ sở ── */}
+      {!loading && byHomestay.length > 1 && maxFinanceBar > 0 && (
+        <section className={`${CARD_CLASS} p-5 space-y-4`} aria-labelledby="director-finance-chart-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="director-finance-chart-heading" className="text-base font-bold text-[var(--color-ink)]">
+                So sánh Doanh thu &amp; Chi phí giữa các cơ sở
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+                Nhận diện nhanh quy mô doanh thu, mức chi phí và lợi nhuận ròng của từng cơ sở.
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs text-[var(--color-muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+                <span>Thực thu ròng</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-amber-500" />
+                <span>Chi phí</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3.5">
+            {byHomestay.map((item) => {
+              const revPct = Math.round(((item.revenue || 0) / maxFinanceBar) * 100);
+              const expPct = Math.round(((item.expense || 0) / maxFinanceBar) * 100);
+              return (
+                <div key={item.homestayId} className="space-y-1.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[var(--color-ink)]">{item.name}</span>
+                    <span className="tabular-nums text-[var(--color-muted)]">
+                      Thu <strong className="text-emerald-700">{formatVnd(item.revenue)}</strong>
+                      {' · '}Chi <strong className="text-amber-700">{formatVnd(item.expense)}</strong>
+                      {' · '}LN{' '}
+                      <strong className={item.profit < 0 ? 'text-rose-600' : 'text-[var(--color-ink)]'}>
+                        {formatSignedVnd(item.profit)}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--color-surface-soft)]">
+                      <div
+                        className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                        style={{ width: `${Math.max(item.revenue > 0 ? 2 : 0, revPct)}%` }}
+                      />
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--color-surface-soft)]">
+                      <div
+                        className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                        style={{ width: `${Math.max(item.expense > 0 ? 2 : 0, expPct)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* ── Hàng 3: Bảng đối chiếu Tài chính theo từng cơ sở homestay (byHomestay) ── */}
       <section className={`${CARD_CLASS} overflow-hidden`} aria-labelledby="director-finance-by-homestay-heading">

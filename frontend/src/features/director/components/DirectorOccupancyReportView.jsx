@@ -3,7 +3,6 @@ import {
   AlertCircle,
   Building2,
   CircleDollarSign,
-  Filter,
   Info,
   Layers,
   MapPin,
@@ -19,7 +18,6 @@ import {
   displayPeriod,
   getPresetRange,
   getPreviousPeriod,
-  inclusiveDays,
 } from '../../manager/utils/dateRange';
 import { formatDate, formatVnd } from '../../../lib/format';
 import { getErrorMessage } from '../../../lib/errors';
@@ -50,16 +48,20 @@ function isWeekend(isoDate) {
 export function DirectorOccupancyReportView({
   reloadKey = 0,
   homestayOptions = [],
+  appliedFilters: externalFilters,
+  selectedHomestayId = '',
+  onSelectHomestay,
   onLoadingChange,
+  onReportLoaded,
 }) {
-  const initialRange = useMemo(() => getPresetRange('month'), []);
+  const fallbackRange = useMemo(() => getPresetRange('month'), []);
+  const appliedFilters = externalFilters || fallbackRange;
 
-  const [filters, setFilters] = useState(initialRange);
-  const [appliedFilters, setAppliedFilters] = useState(initialRange);
-  const [preset, setPreset] = useState('month');
-  const [selectedHomestayId, setSelectedHomestayId] = useState('');
-  const [selectedRoomTypeId, setSelectedRoomTypeId] = useState('');
-  const [selectedRoomTypeName, setSelectedRoomTypeName] = useState('');
+  const [roomTypeFilter, setRoomTypeFilter] = useState({ homestayId: '', id: '', name: '' });
+  const selectedRoomTypeId =
+    roomTypeFilter.homestayId === selectedHomestayId ? roomTypeFilter.id : '';
+  const selectedRoomTypeName =
+    roomTypeFilter.homestayId === selectedHomestayId ? roomTypeFilter.name : '';
 
   const [report, setReport] = useState(null);
   const [prevReport, setPrevReport] = useState(null);
@@ -107,6 +109,7 @@ export function DirectorOccupancyReportView({
         if (!signal.aborted) {
           setReport(currentData);
           setPrevReport(prevData);
+          onReportLoaded?.(currentData);
         }
       } catch (requestError) {
         if (!signal.aborted) {
@@ -119,40 +122,11 @@ export function DirectorOccupancyReportView({
 
     fetchOccupancyReport();
     return () => controller.abort();
-  }, [appliedFilters, prevRange, selectedHomestayId, selectedRoomTypeId, reloadKey, localReload]);
+  }, [appliedFilters, prevRange, selectedHomestayId, selectedRoomTypeId, reloadKey, localReload, onReportLoaded]);
 
-  const choosePreset = (nextPreset) => {
-    const nextRange = getPresetRange(nextPreset);
-    setFilters(nextRange);
-    setAppliedFilters(nextRange);
-    setPreset(nextPreset);
-    setError('');
-  };
-
-  const updateDate = (event) => {
-    setFilters((current) => ({ ...current, [event.target.name]: event.target.value }));
-    setPreset('custom');
-  };
-
-  const applyDateFilters = (event) => {
-    event.preventDefault();
-    if (!filters.fromDate || !filters.toDate) {
-      setError('Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.');
-      return;
-    }
-    if (filters.fromDate > filters.toDate) {
-      setError('Ngày bắt đầu không được sau ngày kết thúc.');
-      return;
-    }
-    setError('');
-    setAppliedFilters({ ...filters });
-  };
-
-  /** Khi đổi cơ sở phải xóa bộ lọc roomTypeId cũ vì mỗi cơ sở có bộ hạng phòng riêng. */
   const handleHomestayChange = (nextHomestayId) => {
-    setSelectedHomestayId(nextHomestayId);
-    setSelectedRoomTypeId('');
-    setSelectedRoomTypeName('');
+    setRoomTypeFilter({ homestayId: nextHomestayId || '', id: '', name: '' });
+    onSelectHomestay?.(nextHomestayId || '');
   };
 
   /** Bật/tắt lọc theo một hạng phòng cụ thể (chỉ khả dụng khi item có roomTypeId). */
@@ -160,20 +134,20 @@ export function DirectorOccupancyReportView({
     if (!item?.roomTypeId) return;
     const idStr = String(item.roomTypeId);
     if (selectedRoomTypeId === idStr) {
-      setSelectedRoomTypeId('');
-      setSelectedRoomTypeName('');
+      setRoomTypeFilter({ homestayId: selectedHomestayId, id: '', name: '' });
     } else {
-      setSelectedRoomTypeId(idStr);
-      setSelectedRoomTypeName(item.roomTypeName || '');
+      setRoomTypeFilter({
+        homestayId: selectedHomestayId,
+        id: idStr,
+        name: item.roomTypeName || '',
+      });
     }
   };
 
-  // Biến dẫn xuất
-  const effectiveFrom = report?.fromDate || appliedFilters.fromDate;
-  const effectiveTo = report?.toDate || appliedFilters.toDate;
-  const periodLabel = displayPeriod(effectiveFrom, effectiveTo);
-  const prevPeriodLabel = prevRange ? displayPeriod(prevRange.fromDate, prevRange.toDate) : '';
-  const days = report?.periodDays ?? inclusiveDays(effectiveFrom, effectiveTo);
+  const periodLabel = displayPeriod(
+    report?.fromDate || appliedFilters.fromDate,
+    report?.toDate || appliedFilters.toDate
+  );
 
   const activeRooms = report?.activeRooms ?? 0;
   const totalRooms = report?.totalRooms ?? 0;
@@ -188,6 +162,16 @@ export function DirectorOccupancyReportView({
   const byHomestay = useMemo(() => report?.byHomestay ?? [], [report]);
   const byRoomType = useMemo(() => report?.byRoomType ?? [], [report]);
   const byDate = useMemo(() => report?.byDate ?? [], [report]);
+
+  const selectedHomestayObj = useMemo(() => {
+    if (!selectedHomestayId) return null;
+    const numericId = Number(selectedHomestayId);
+    return (
+      homestayOptions.find((h) => Number(h.id) === numericId) ||
+      byHomestay.find((h) => Number(h.homestayId) === numericId) ||
+      null
+    );
+  }, [selectedHomestayId, homestayOptions, byHomestay]);
 
   const peakDay = useMemo(() => {
     if (byDate.length === 0) return null;
@@ -217,143 +201,24 @@ export function DirectorOccupancyReportView({
     };
   }, [byDate]);
 
-  const selectedHomestayObj = useMemo(() => {
-    if (!selectedHomestayId) return null;
-    const numericId = Number(selectedHomestayId);
-    return (
-      homestayOptions.find((h) => Number(h.id) === numericId) ||
-      byHomestay.find((h) => Number(h.homestayId) === numericId) ||
-      null
-    );
-  }, [selectedHomestayId, homestayOptions, byHomestay]);
-
   return (
     <div className="space-y-5">
-      {/* ── Thanh bộ lọc kỳ & cơ sở ── */}
-      <section className={`${CARD_CLASS} px-4 py-3.5 sm:px-5 space-y-3`} aria-label="Bộ lọc báo cáo công suất toàn công ty">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chọn nhanh kỳ báo cáo">
-            {[
-              ['today', 'Hôm nay'],
-              ['week', 'Tuần này'],
-              ['month', 'Tháng này'],
-              ['lastMonth', 'Tháng trước'],
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => choosePreset(value)}
-                disabled={loading}
-                aria-pressed={preset === value}
-                className={`min-h-9 rounded-full border px-3.5 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
-                  preset === value
-                    ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-white'
-                    : 'border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-body)]">
-              <Filter className="h-3.5 w-3.5 text-[var(--color-muted)]" aria-hidden="true" />
-              <span className="sr-only">Lọc theo cơ sở homestay</span>
-              <select
-                value={selectedHomestayId}
-                onChange={(e) => handleHomestayChange(e.target.value)}
-                disabled={loading}
-                aria-label="Lọc theo cơ sở homestay"
-                className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-semibold text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60 cursor-pointer"
-              >
-                <option value="">Tất cả cơ sở ({homestayOptions.length || byHomestay.length || 0})</option>
-                {homestayOptions.map((hs) => (
-                  <option key={hs.id} value={String(hs.id)}>
-                    {hs.name} {hs.status === 'INACTIVE' ? '(Tạm ngừng)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <form onSubmit={applyDateFilters} className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center text-xs font-semibold text-[var(--color-body)]">
-                <span className="sr-only">Từ ngày</span>
-                <input
-                  type="date"
-                  name="fromDate"
-                  value={filters.fromDate}
-                  onChange={updateDate}
-                  disabled={loading}
-                  className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
-                />
-              </label>
-              <span className="text-xs text-[var(--color-muted)]" aria-hidden="true">→</span>
-              <label className="inline-flex items-center text-xs font-semibold text-[var(--color-body)]">
-                <span className="sr-only">Đến ngày</span>
-                <input
-                  type="date"
-                  name="toDate"
-                  value={filters.toDate}
-                  onChange={updateDate}
-                  disabled={loading}
-                  className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loading}
-                className="min-h-9 rounded-xl bg-[var(--color-ink)] px-4 text-xs font-bold text-white transition hover:bg-black disabled:opacity-50 cursor-pointer"
-              >
-                Áp dụng
-              </button>
-            </form>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2.5 text-xs text-[var(--color-muted)]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span>
-              Kỳ đang xem: <strong className="font-semibold text-[var(--color-ink)]">{periodLabel}</strong>
-              {' '}({days} ngày)
-              {prevPeriodLabel && (
-                <>
-                  {' '}· So sánh với <span className="font-medium text-[var(--color-body)]">{prevPeriodLabel}</span>
-                </>
-              )}
-            </span>
-
-            {selectedHomestayId && (
-              <button
-                type="button"
-                onClick={() => handleHomestayChange('')}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--color-primary-disabled)] bg-[var(--color-primary-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-primary)] hover:opacity-90 cursor-pointer"
-              >
-                <span>Cơ sở: {selectedHomestayObj?.name || `#${selectedHomestayId}`}</span>
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            )}
-
-            {selectedRoomTypeId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedRoomTypeId('');
-                  setSelectedRoomTypeName('');
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--color-teal)]/30 bg-[var(--color-teal-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-teal)] hover:opacity-90 cursor-pointer"
-              >
-                <span>Hạng phòng: {selectedRoomTypeName || `#${selectedRoomTypeId}`}</span>
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          <span className="hidden sm:inline">
-            Tính trên booking đã xác nhận / đang lưu trú / đã trả phòng; khớp 100% báo cáo Quản lý.
+      {/* ── Nhãn lọc hạng phòng (chỉ hiện khi đang lọc sâu 1 hạng phòng) ── */}
+      {selectedRoomTypeId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--color-teal)]/30 bg-[var(--color-teal-soft)]/50 px-4 py-2.5 text-xs text-[var(--color-ink)]">
+          <span>
+            Đang lọc công suất riêng hạng phòng <strong>{selectedRoomTypeName || `#${selectedRoomTypeId}`}</strong>.
           </span>
+          <button
+            type="button"
+            onClick={() => setRoomTypeFilter({ homestayId: selectedHomestayId, id: '', name: '' })}
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--color-teal)]/40 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-teal)] hover:opacity-90 cursor-pointer"
+          >
+            <span>Bỏ lọc hạng phòng</span>
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
         </div>
-      </section>
+      )}
 
       {/* ── Banner lỗi ── */}
       {error && (
@@ -608,10 +473,9 @@ export function DirectorOccupancyReportView({
           {selectedRoomTypeId && (
             <button
               type="button"
-              onClick={() => {
-                setSelectedRoomTypeId('');
-                setSelectedRoomTypeName('');
-              }}
+              onClick={() =>
+                setRoomTypeFilter({ homestayId: selectedHomestayId, id: '', name: '' })
+              }
               className="inline-flex min-h-8 items-center rounded-lg border border-[var(--color-border-strong)] bg-white px-3 text-xs font-semibold text-[var(--color-ink)] hover:bg-[var(--color-surface-soft)] cursor-pointer"
             >
               Xem tất cả hạng phòng

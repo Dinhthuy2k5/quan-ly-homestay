@@ -7,6 +7,7 @@ import {
   BedDouble,
   Building2,
   ClipboardList,
+  Download,
   Filter,
   LogIn,
   LogOut,
@@ -30,6 +31,7 @@ import {
   getPreviousPeriod,
   inclusiveDays,
 } from '../../manager/utils/dateRange';
+import { downloadCsv } from '../../../lib/exportCsv';
 import { getErrorMessage } from '../../../lib/errors';
 
 const NUM_FORMAT = new Intl.NumberFormat('vi-VN');
@@ -69,31 +71,55 @@ function calcOccupancyPercent(occupiedRoomNights, totalRooms, days) {
   return Math.round((occupiedRoomNights * 1000) / capacity) / 10;
 }
 
+function detectPresetFromRange(fromDate, toDate) {
+  if (!fromDate || !toDate) return 'month';
+  for (const key of ['today', 'week', 'month', 'lastMonth', 'quarter', 'next30Days']) {
+    const r = getPresetRange(key);
+    if (r.fromDate === fromDate && r.toDate === toDate) return key;
+  }
+  return 'custom';
+}
+
 /**
  * Trang Báo cáo hoạt động toàn công ty dành cho Giám đốc (/director/reports).
- * Kết nối API-REPORT-DIR-01 (GET /api/v1/director/reports/overview) kèm so sánh kỳ liền trước
- * và bảng phân rã hiệu quả khai thác theo từng cơ sở homestay.
+ * Dùng chung 1 thanh lọc Kỳ & Cơ sở xuyên suốt 3 tab (Tổng quan / Tài chính / Công suất) kèm xuất Excel (CSV).
  */
 export function DirectorReportsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialRange = useMemo(() => getPresetRange('month'), []);
+  const initialRange = useMemo(() => {
+    const urlFrom = searchParams.get('fromDate');
+    const urlTo = searchParams.get('toDate');
+    if (urlFrom && urlTo && urlFrom <= urlTo) {
+      return { fromDate: urlFrom, toDate: urlTo };
+    }
+    return getPresetRange('month');
+    // Chỉ khởi tạo 1 lần từ URL lúc mở trang
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const rawTab = searchParams.get('tab');
   const activeReportTab = VALID_TAB_KEYS.has(rawTab) ? rawTab : 'overview';
 
-  // Bộ lọc kỳ & cơ sở
+  // Bộ lọc kỳ & cơ sở dùng chung xuyên suốt cả 3 tab
   const [filters, setFilters] = useState(initialRange);
   const [appliedFilters, setAppliedFilters] = useState(initialRange);
-  const [preset, setPreset] = useState('month');
-  const [selectedHomestayId, setSelectedHomestayId] = useState('');
+  const [preset, setPreset] = useState(() =>
+    detectPresetFromRange(initialRange.fromDate, initialRange.toDate)
+  );
+  const [selectedHomestayId, setSelectedHomestayId] = useState(
+    () => searchParams.get('homestayId') || ''
+  );
+  const [filterError, setFilterError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   // Danh sách homestay phục vụ bộ lọc chọn nhanh cơ sở
   const [homestayOptions, setHomestayOptions] = useState([]);
 
-  // Dữ liệu báo cáo kỳ hiện tại & kỳ liền trước (so sánh tăng/giảm)
+  // Dữ liệu báo cáo cho 3 tab (lưu lại để phục vụ xuất CSV của tab đang mở)
   const [report, setReport] = useState(null);
   const [prevReport, setPrevReport] = useState(null);
+  const [financeReport, setFinanceReport] = useState(null);
+  const [occupancyReport, setOccupancyReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [financeLoading, setFinanceLoading] = useState(false);
   const [occupancyLoading, setOccupancyLoading] = useState(false);
@@ -105,6 +131,18 @@ export function DirectorReportsPage() {
 
   const handleOccupancyLoadingChange = useCallback((isBusy) => {
     setOccupancyLoading(isBusy);
+  }, []);
+
+  const handleFinanceReportLoaded = useCallback((data) => {
+    setFinanceReport(data);
+  }, []);
+
+  const handleOccupancyReportLoaded = useCallback((data) => {
+    setOccupancyReport(data);
+  }, []);
+
+  const handleSelectHomestay = useCallback((nextId) => {
+    setSelectedHomestayId(nextId || '');
   }, []);
 
   const handleTabChange = (nextTab) => {
@@ -190,6 +228,7 @@ export function DirectorReportsPage() {
     setFilters(nextRange);
     setAppliedFilters(nextRange);
     setPreset(nextPreset);
+    setFilterError('');
     setError('');
   };
 
@@ -201,25 +240,89 @@ export function DirectorReportsPage() {
   const applyDateFilters = (event) => {
     event.preventDefault();
     if (!filters.fromDate || !filters.toDate) {
-      setError('Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.');
+      setFilterError('Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.');
       return;
     }
     if (filters.fromDate > filters.toDate) {
-      setError('Ngày bắt đầu không được sau ngày kết thúc.');
+      setFilterError('Ngày bắt đầu không được sau ngày kết thúc.');
       return;
     }
+    setFilterError('');
     setError('');
     setAppliedFilters({ ...filters });
   };
 
-  // Biến dẫn xuất hiển thị
-  const effectiveFrom = report?.fromDate || appliedFilters.fromDate;
-  const effectiveTo = report?.toDate || appliedFilters.toDate;
+  // Biến dẫn xuất hiển thị dùng chung cho thanh lọc
+  const effectiveFrom = appliedFilters.fromDate;
+  const effectiveTo = appliedFilters.toDate;
   const periodLabel = displayPeriod(effectiveFrom, effectiveTo);
   const prevPeriodLabel = prevRange ? displayPeriod(prevRange.fromDate, prevRange.toDate) : '';
   const days = inclusiveDays(effectiveFrom, effectiveTo);
   const byHomestay = useMemo(() => report?.byHomestay ?? [], [report]);
   const totalOccupiedNights = report?.occupiedRoomNights ?? 0;
+
+  const canExportCsv =
+    (activeReportTab === 'overview' && (report?.byHomestay?.length ?? 0) > 0) ||
+    (activeReportTab === 'finance' && (financeReport?.byHomestay?.length ?? 0) > 0) ||
+    (activeReportTab === 'occupancy' && (occupancyReport?.byHomestay?.length ?? 0) > 0);
+
+  const handleExportCsv = () => {
+    const suffix = `${effectiveFrom}_${effectiveTo}`;
+    if (activeReportTab === 'overview' && report?.byHomestay?.length) {
+      downloadCsv(
+        `bao-cao-tong-quan_${suffix}.csv`,
+        ['Cơ sở', 'Tỉnh/TP', 'Trạng thái', 'Phòng mở bán', 'Tổng phòng', 'Đơn đặt', 'Đêm khai thác', 'Check-in', 'Check-out', 'Công suất (%)'],
+        report.byHomestay.map((item) => [
+          item.name,
+          item.province || '',
+          item.status,
+          item.activeRooms,
+          item.totalRooms,
+          item.bookingCount,
+          item.occupiedRoomNights,
+          item.checkIns,
+          item.checkOuts,
+          calcOccupancyPercent(item.occupiedRoomNights, item.totalRooms, days),
+        ])
+      );
+      return;
+    }
+    if (activeReportTab === 'finance' && financeReport?.byHomestay?.length) {
+      downloadCsv(
+        `bao-cao-tai-chinh_${suffix}.csv`,
+        ['Cơ sở', 'Tỉnh/TP', 'Thu gộp (VND)', 'Hoàn tiền (VND)', 'Thực thu ròng (VND)', 'Chi phí (VND)', 'Lợi nhuận ròng (VND)', 'Biên LN (%)'],
+        financeReport.byHomestay.map((item) => [
+          item.name,
+          item.province || '',
+          item.grossReceipts,
+          item.refunds,
+          item.revenue,
+          item.expense,
+          item.profit,
+          item.profitMarginPercent,
+        ])
+      );
+      return;
+    }
+    if (activeReportTab === 'occupancy' && occupancyReport?.byHomestay?.length) {
+      downloadCsv(
+        `bao-cao-cong-suat_${suffix}.csv`,
+        ['Cơ sở', 'Tỉnh/TP', 'Tổng phòng', 'Năng lực (đêm-phòng)', 'Đã khai thác (đêm)', 'Còn trống (đêm)', 'OCC (%)', 'ADR (VND)', 'RevPAR (VND)', 'Giá trị phòng đặt (VND)'],
+        occupancyReport.byHomestay.map((item) => [
+          item.name,
+          item.province || '',
+          item.totalRooms,
+          item.capacityRoomNights,
+          item.occupiedRoomNights,
+          item.vacantRoomNights,
+          item.occupancyRate,
+          item.adr,
+          item.revPar,
+          item.bookedRoomValue,
+        ])
+      );
+    }
+  };
 
   const selectedHomestayObj = useMemo(() => {
     if (!selectedHomestayId) return null;
@@ -261,13 +364,16 @@ export function DirectorReportsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <Link
-            to="/director/homestays"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-white px-3.5 text-sm font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)]"
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={!canExportCsv || isCurrentTabBusy}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-white px-3.5 text-sm font-semibold text-[var(--color-body)] transition hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] disabled:opacity-45 cursor-pointer"
+            title="Xuất bảng số liệu tab hiện tại ra tệp CSV mở bằng Excel"
           >
-            <Building2 className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
-            <span>Quản lý cơ sở</span>
-          </Link>
+            <Download className="h-4 w-4 text-[var(--color-muted)]" aria-hidden="true" />
+            <span>Xuất Excel</span>
+          </button>
           {selectedTabMeta.ready && (
             <button
               type="button"
@@ -304,147 +410,151 @@ export function DirectorReportsPage() {
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{tab.label}</span>
-              {!tab.ready && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                    isActive
-                      ? 'bg-white/20 text-white'
-                      : 'bg-[var(--color-surface-soft)] text-[var(--color-muted)]'
-                  }`}
-                >
-                  Sắp có
-                </span>
-              )}
             </button>
           );
         })}
       </nav>
 
+      {/* ── Thanh lọc Kỳ & Cơ sở dùng chung xuyên suốt cả 3 tab ── */}
+      <section className={`${CARD_CLASS} px-4 py-3.5 sm:px-5 space-y-3`} aria-label="Bộ lọc báo cáo dùng chung">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Chọn nhanh kỳ báo cáo">
+            {[
+              ['today', 'Hôm nay'],
+              ['week', 'Tuần này'],
+              ['month', 'Tháng này'],
+              ['lastMonth', 'Tháng trước'],
+              ['quarter', 'Quý này'],
+              ...(activeReportTab === 'occupancy'
+                ? [['next30Days', '30 ngày tới (Đặt trước)']]
+                : []),
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => choosePreset(value)}
+                disabled={isCurrentTabBusy}
+                aria-pressed={preset === value}
+                className={`min-h-9 rounded-full border px-3 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
+                  preset === value
+                    ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-white'
+                    : value === 'next30Days'
+                    ? 'border-sky-300 bg-sky-50/70 text-sky-800 hover:bg-sky-100'
+                    : 'border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-body)]">
+              <Filter className="h-3.5 w-3.5 text-[var(--color-muted)]" aria-hidden="true" />
+              <span className="sr-only">Lọc theo cơ sở homestay</span>
+              <select
+                value={selectedHomestayId}
+                onChange={(e) => setSelectedHomestayId(e.target.value)}
+                disabled={isCurrentTabBusy}
+                aria-label="Lọc theo cơ sở homestay"
+                className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-semibold text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60 cursor-pointer"
+              >
+                <option value="">Tất cả cơ sở ({homestayOptions.length || report?.homestayCount || 0})</option>
+                {homestayOptions.map((hs) => (
+                  <option key={hs.id} value={String(hs.id)}>
+                    {hs.name} {hs.status === 'INACTIVE' ? '(Tạm ngừng)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <form onSubmit={applyDateFilters} className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                name="fromDate"
+                aria-label="Từ ngày"
+                value={filters.fromDate}
+                onChange={updateDate}
+                disabled={isCurrentTabBusy}
+                className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-2.5 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
+              />
+              <span className="text-xs text-[var(--color-muted)]" aria-hidden="true">→</span>
+              <input
+                type="date"
+                name="toDate"
+                aria-label="Đến ngày"
+                value={filters.toDate}
+                onChange={updateDate}
+                disabled={isCurrentTabBusy}
+                className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-2.5 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={isCurrentTabBusy}
+                className="min-h-9 rounded-xl bg-[var(--color-ink)] px-3.5 text-xs font-bold text-white transition hover:bg-black disabled:opacity-50 cursor-pointer"
+              >
+                Áp dụng
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {filterError && (
+          <p role="alert" className="text-xs font-semibold text-rose-600">
+            {filterError}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2.5 text-xs text-[var(--color-muted)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              Kỳ đang xem: <strong className="font-semibold text-[var(--color-ink)]">{periodLabel}</strong>
+              {' '}({days} ngày)
+              {prevPeriodLabel && (
+                <>
+                  {' '}· So sánh với <span className="font-medium text-[var(--color-body)]">{prevPeriodLabel}</span>
+                </>
+              )}
+            </span>
+            {selectedHomestayId && (
+              <button
+                type="button"
+                onClick={() => setSelectedHomestayId('')}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--color-primary-disabled)] bg-[var(--color-primary-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-90 cursor-pointer"
+              >
+                <span>Cơ sở: {selectedHomestayObj?.name || `#${selectedHomestayId}`}</span>
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <span className="hidden sm:inline">
+            Bộ lọc giữ nguyên khi chuyển qua lại giữa 3 tab báo cáo.
+          </span>
+        </div>
+      </section>
+
       {/* ── Nội dung tab ── */}
       {activeReportTab === 'finance' ? (
         <DirectorFinanceReportView
           reloadKey={reloadKey}
-          homestayOptions={homestayOptions}
+          appliedFilters={appliedFilters}
+          selectedHomestayId={selectedHomestayId}
+          onSelectHomestay={handleSelectHomestay}
           onLoadingChange={handleFinanceLoadingChange}
+          onReportLoaded={handleFinanceReportLoaded}
         />
       ) : activeReportTab === 'occupancy' ? (
         <DirectorOccupancyReportView
           reloadKey={reloadKey}
           homestayOptions={homestayOptions}
+          appliedFilters={appliedFilters}
+          selectedHomestayId={selectedHomestayId}
+          onSelectHomestay={handleSelectHomestay}
           onLoadingChange={handleOccupancyLoadingChange}
+          onReportLoaded={handleOccupancyReportLoaded}
         />
       ) : (
         <>
-          {/* ── Thanh lọc kỳ & cơ sở ── */}
-          <section className={`${CARD_CLASS} px-4 py-3.5 sm:px-5 space-y-3`} aria-label="Bộ lọc báo cáo tổng quan">
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chọn nhanh kỳ báo cáo">
-                {[
-                  ['today', 'Hôm nay'],
-                  ['week', 'Tuần này'],
-                  ['month', 'Tháng này'],
-                  ['lastMonth', 'Tháng trước'],
-                ].map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => choosePreset(value)}
-                    disabled={loading}
-                    aria-pressed={preset === value}
-                    className={`min-h-9 rounded-full border px-3.5 text-xs font-semibold transition disabled:opacity-60 cursor-pointer ${
-                      preset === value
-                        ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-white'
-                        : 'border-[var(--color-border)] bg-white text-[var(--color-body)] hover:bg-[var(--color-surface-soft)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Bộ lọc phạm vi cơ sở */}
-                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-body)]">
-                  <Filter className="h-3.5 w-3.5 text-[var(--color-muted)]" aria-hidden="true" />
-                  <span className="sr-only">Lọc theo cơ sở homestay</span>
-                  <select
-                    value={selectedHomestayId}
-                    onChange={(e) => setSelectedHomestayId(e.target.value)}
-                    disabled={loading}
-                    aria-label="Lọc theo cơ sở homestay"
-                    className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-semibold text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60 cursor-pointer"
-                  >
-                    <option value="">Tất cả cơ sở ({homestayOptions.length || report?.homestayCount || 0})</option>
-                    {homestayOptions.map((hs) => (
-                      <option key={hs.id} value={String(hs.id)}>
-                        {hs.name} {hs.status === 'INACTIVE' ? '(Tạm ngừng)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <form onSubmit={applyDateFilters} className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--color-body)]">
-                    <span className="sr-only">Từ ngày</span>
-                    <input
-                      type="date"
-                      name="fromDate"
-                      value={filters.fromDate}
-                      onChange={updateDate}
-                      disabled={loading}
-                      className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
-                    />
-                  </label>
-                  <span className="text-xs text-[var(--color-muted)]" aria-hidden="true">→</span>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--color-body)]">
-                    <span className="sr-only">Đến ngày</span>
-                    <input
-                      type="date"
-                      name="toDate"
-                      value={filters.toDate}
-                      onChange={updateDate}
-                      disabled={loading}
-                      className="min-h-9 rounded-xl border border-[var(--color-border)] bg-white px-3 text-xs font-medium text-[var(--color-ink)] outline-none focus:border-[var(--color-ink)] disabled:opacity-60"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="min-h-9 rounded-xl bg-[var(--color-ink)] px-4 text-xs font-bold text-white transition hover:bg-black disabled:opacity-50 cursor-pointer"
-                  >
-                    Áp dụng
-                  </button>
-                </form>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2.5 text-xs text-[var(--color-muted)]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span>
-                  Kỳ đang xem: <strong className="font-semibold text-[var(--color-ink)]">{periodLabel}</strong>
-                  {' '}({days} ngày)
-                  {prevPeriodLabel && (
-                    <>
-                      {' '}· So sánh với <span className="font-medium text-[var(--color-body)]">{prevPeriodLabel}</span>
-                    </>
-                  )}
-                </span>
-                {selectedHomestayId && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedHomestayId('')}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--color-primary-disabled)] bg-[var(--color-primary-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-90 cursor-pointer"
-                  >
-                    <span>Đang lọc: {selectedHomestayObj?.name || `Cơ sở #${selectedHomestayId}`}</span>
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              <span className="hidden sm:inline">
-                Chỉ tính booking đã xác nhận / đang lưu trú / đã trả phòng; khớp tuyệt đối báo cáo Quản lý.
-              </span>
-            </div>
-          </section>
 
           {/* ── Banner lỗi ── */}
           {error && (

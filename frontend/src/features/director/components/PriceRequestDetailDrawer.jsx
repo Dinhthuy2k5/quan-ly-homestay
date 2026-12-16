@@ -346,6 +346,7 @@ export function PriceRequestDetailDrawer({
     setStaleStatusConflict(false);
     try {
       const result = await approveDirectorPriceRequestApi(detail.id);
+      window.dispatchEvent(new Event('director:pending-price-changed'));
       if (onApproved) {
         onApproved(result, detail);
       } else {
@@ -387,6 +388,7 @@ export function PriceRequestDetailDrawer({
     setStaleStatusConflict(false);
     try {
       const result = await rejectDirectorPriceRequestApi(detail.id, trimmedReason);
+      window.dispatchEvent(new Event('director:pending-price-changed'));
       if (onRejected) {
         onRejected(result, detail);
       } else {
