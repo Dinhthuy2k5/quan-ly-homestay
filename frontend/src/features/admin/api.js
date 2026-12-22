@@ -48,19 +48,6 @@ export async function createAdminUserApi({ email, password, fullName, phone, rol
 }
 
 /**
- * API-ADM-03 (PATCH): Cập nhật từng phần thông tin cơ bản (họ tên, số điện thoại) của tài khoản.
- * Chỉ gửi các trường khác undefined để giữ đúng ngữ nghĩa partial update.
- */
-export async function updateAdminUserApi(userId, patchPayload) {
-  const payload = {};
-  if (patchPayload.fullName !== undefined) payload.fullName = patchPayload.fullName;
-  if (patchPayload.phone !== undefined) payload.phone = patchPayload.phone;
-
-  const res = await apiClient.patch(`/admin/users/${userId}`, payload);
-  return res.data?.data || null;
-}
-
-/**
  * API-ADM-04 (PATCH): Khóa hoặc mở khóa tài khoản (ACTIVE / LOCKED).
  * Khi chuyển sang LOCKED, backend thu hồi ngay toàn bộ refresh_tokens của tài khoản.
  */

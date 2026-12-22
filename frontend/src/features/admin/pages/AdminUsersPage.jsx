@@ -5,7 +5,6 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
-  Edit3,
   KeyRound,
   Lock,
   MoreHorizontal,
@@ -19,7 +18,6 @@ import {
 } from 'lucide-react';
 import { getAdminUsersApi } from '../api';
 import AdminCreateUserModal from '../components/AdminCreateUserModal';
-import AdminEditUserModal from '../components/AdminEditUserModal';
 import AdminResetPasswordModal from '../components/AdminResetPasswordModal';
 import AdminUserStatusModal from '../components/AdminUserStatusModal';
 import { useAuth } from '../../auth/context/useAuth';
@@ -161,7 +159,6 @@ function RowActionMenu({
   isOpen,
   onToggle,
   onClose,
-  onEdit,
   onResetPassword,
   onToggleStatus,
 }) {
@@ -179,7 +176,7 @@ function RowActionMenu({
       if (!btn) return;
       const rect = btn.getBoundingClientRect();
       const menuWidth = 208;
-      const estimatedHeight = 156;
+      const estimatedHeight = 116;
       const openUpward = window.innerHeight - rect.bottom < estimatedHeight + 16;
       const left = Math.max(12, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12));
       const top = openUpward ? Math.max(12, rect.top - estimatedHeight - 6) : rect.bottom + 6;
@@ -241,19 +238,6 @@ function RowActionMenu({
             style={{ top: coords.top, left: coords.left, width: coords.width }}
             className="fixed z-50 rounded-xl border border-[var(--color-border)] bg-white p-1.5 shadow-[var(--shadow-2)]"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onClose();
-                onEdit(user);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-[var(--color-ink)] transition hover:bg-[var(--color-surface-soft)] cursor-pointer"
-            >
-              <Edit3 className="h-3.5 w-3.5 shrink-0 text-[var(--color-muted)]" aria-hidden="true" />
-              <span>Chỉnh sửa thông tin</span>
-            </button>
-
             <button
               type="button"
               role="menuitem"
@@ -345,7 +329,6 @@ export function AdminUsersPage() {
   const [openMenuKey, setOpenMenuKey] = useState(null);
   const closeActionMenu = useCallback(() => setOpenMenuKey(null), []);
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState(null);
   const [statusTargetUser, setStatusTargetUser] = useState(null);
   const [resetPasswordUser, setResetPasswordUser] = useState(null);
 
@@ -455,15 +438,6 @@ export function AdminUsersPage() {
     toast.success({
       title: 'Tạo tài khoản thành công',
       description: `Đã tạo tài khoản ${roleLabel} "${created?.fullName || created?.email || ''}".`,
-    });
-    setReloadKey((v) => v + 1);
-  };
-
-  const handleUserUpdated = (updated) => {
-    setEditingUser(null);
-    toast.success({
-      title: 'Cập nhật tài khoản thành công',
-      description: `Đã lưu thông tin tài khoản "${updated?.fullName || updated?.email || ''}".`,
     });
     setReloadKey((v) => v + 1);
   };
@@ -840,7 +814,6 @@ export function AdminUsersPage() {
                               )
                             }
                             onClose={closeActionMenu}
-                            onEdit={setEditingUser}
                             onResetPassword={setResetPasswordUser}
                             onToggleStatus={setStatusTargetUser}
                           />
@@ -897,7 +870,6 @@ export function AdminUsersPage() {
                           )
                         }
                         onClose={closeActionMenu}
-                        onEdit={setEditingUser}
                         onResetPassword={setResetPasswordUser}
                         onToggleStatus={setStatusTargetUser}
                       />
@@ -973,15 +945,6 @@ export function AdminUsersPage() {
         <AdminCreateUserModal
           onClose={() => setCreateModalOpen(false)}
           onCreated={handleUserCreated}
-        />
-      )}
-
-      {editingUser && (
-        <AdminEditUserModal
-          key={editingUser.id}
-          user={editingUser}
-          onClose={() => setEditingUser(null)}
-          onUpdated={handleUserUpdated}
         />
       )}
 

@@ -19,7 +19,6 @@ import vn.edu.hust.homestay.auth.dto.AdminResetPasswordResponse;
 import vn.edu.hust.homestay.auth.dto.AdminUserSummaryResponse;
 import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.ResetAdminUserPasswordRequest;
-import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
 import vn.edu.hust.homestay.auth.security.UserPrincipal;
 import vn.edu.hust.homestay.auth.service.AdminUserService;
@@ -33,7 +32,6 @@ import java.util.List;
  * Controller quản trị tài khoản toàn hệ thống dành riêng cho Quản trị viên (ADMIN):
  * - API-ADM-01: GET /api/v1/admin/users
  * - API-ADM-02: POST /api/v1/admin/users
- * - API-ADM-03: PATCH /api/v1/admin/users/{userId}
  * - API-ADM-04: PATCH /api/v1/admin/users/{userId}/status
  * - API-ADM-05: POST /api/v1/admin/users/{userId}/reset-password
  */
@@ -82,17 +80,6 @@ public class AdminUserController {
     ) {
         AdminUserSummaryResponse created = adminUserService.createInternalUser(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(created));
-    }
-
-    /** API-ADM-03: Cập nhật thông tin cơ bản (họ tên, số điện thoại) của tài khoản. */
-    @PatchMapping("/{userId}")
-    @Operation(summary = "API-ADM-03: Cập nhật thông tin cơ bản của tài khoản")
-    public ResponseEntity<ApiResponse<AdminUserSummaryResponse>> updateUserBasicInfo(
-            @PathVariable Long userId,
-            @Valid @RequestBody UpdateAdminUserRequest request
-    ) {
-        AdminUserSummaryResponse updated = adminUserService.updateUserBasicInfo(userId, request);
-        return ResponseEntity.ok(ApiResponse.ok(updated));
     }
 
     /** API-ADM-04: Khóa hoặc mở khóa tài khoản (áp dụng cho cả nội bộ và CUSTOMER, tự thu hồi refresh token khi khóa). */

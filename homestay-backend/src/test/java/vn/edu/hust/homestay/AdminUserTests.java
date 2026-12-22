@@ -17,7 +17,6 @@ import vn.edu.hust.homestay.auth.dto.CreateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.LoginRequest;
 import vn.edu.hust.homestay.auth.dto.RefreshTokenRequest;
 import vn.edu.hust.homestay.auth.dto.ResetAdminUserPasswordRequest;
-import vn.edu.hust.homestay.auth.dto.UpdateAdminUserRequest;
 import vn.edu.hust.homestay.auth.dto.UpdateAdminUserStatusRequest;
 import vn.edu.hust.homestay.auth.entity.PasswordResetToken;
 import vn.edu.hust.homestay.auth.entity.Role;
@@ -416,121 +415,6 @@ class AdminUserTests {
     }
 
     @Test
-    @DisplayName("API-ADM-03 (PATCH): cập nhật họ tên/SĐT thành công, giữ nguyên homestay của MANAGER và cho xóa SĐT DIRECTOR/ADMIN")
-    void updateUserBasicInfoSuccessAndPreservesRoleAndHomestay() throws Exception {
-        String tag = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        Homestay hs = createHomestay("HS Edit " + tag, "Lào Cai", "Sa Pa", "02143881111", HomestayStatus.ACTIVE);
-        User assignedMgr = createUser("Quản Lý Cũ " + tag, Role.MANAGER, UserStatus.ACTIVE, hs.getId(), "0911111111");
-
-        // 1. Sửa cả họ tên & SĐT của MANAGER đang phụ trách cơ sở -> giữ nguyên role, email, homestay
-        UpdateAdminUserRequest mgrPatch = UpdateAdminUserRequest.builder()
-                .fullName("  Quản Lý Mới " + tag + "  ")
-                .phone("0922222222")
-                .build();
-
-        mockMvc.perform(patch("/api/v1/admin/users/" + assignedMgr.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(mgrPatch)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.success", is(true)))
-                .andExpect(jsonPath("$.data.id", is(assignedMgr.getId().intValue())))
-                .andExpect(jsonPath("$.data.fullName", is("Quản Lý Mới " + tag)))
-                .andExpect(jsonPath("$.data.phone", is("0922222222")))
-                .andExpect(jsonPath("$.data.role", is("MANAGER")))
-                .andExpect(jsonPath("$.data.email", is(assignedMgr.getEmail())))
-                .andExpect(jsonPath("$.data.homestayId", is(hs.getId().intValue())))
-                .andExpect(jsonPath("$.data.homestayName", is(hs.getName())))
-                .andExpect(jsonPath("$.data.homestayStatus", is("ACTIVE")));
-
-        // 2. Partial update chỉ sửa họ tên của CUSTOMER (phone = null -> giữ nguyên SĐT cũ)
-        UpdateAdminUserRequest customerNameOnly = UpdateAdminUserRequest.builder()
-                .fullName("Khách Hàng Đã Sửa")
-                .build();
-
-        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(customerNameOnly)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.fullName", is("Khách Hàng Đã Sửa")))
-                .andExpect(jsonPath("$.data.phone", is("0901000005")));
-
-        // 3. Xóa SĐT (gửi chuỗi rỗng "") cho DIRECTOR -> hợp lệ, lưu null
-        UpdateAdminUserRequest clearDirectorPhone = UpdateAdminUserRequest.builder()
-                .phone("")
-                .build();
-
-        mockMvc.perform(patch("/api/v1/admin/users/" + director.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(clearDirectorPhone)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.fullName", is("Director Test")))
-                .andExpect(jsonPath("$.data.phone", nullValue()));
-    }
-
-    @Test
-    @DisplayName("API-ADM-03 (PATCH): từ chối payload rỗng, tên rỗng, xóa SĐT của MANAGER/CUSTOMER, SĐT sai định dạng và userId không tồn tại")
-    void updateUserBasicInfoRejectsInvalidInputAndNotFound() throws Exception {
-        // 1. Payload rỗng -> 400 VALIDATION_ERROR
-        mockMvc.perform(patch("/api/v1/admin/users/" + director.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
-
-        // 2. Họ tên toàn khoảng trắng -> 400 VALIDATION_ERROR
-        mockMvc.perform(patch("/api/v1/admin/users/" + director.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(UpdateAdminUserRequest.builder().fullName("   ").build())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
-
-        // 3. Xóa SĐT của MANAGER -> 400 VALIDATION_ERROR
-        mockMvc.perform(patch("/api/v1/admin/users/" + manager.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(UpdateAdminUserRequest.builder().phone("").build())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
-
-        // 4. Xóa SĐT của CUSTOMER -> 400 VALIDATION_ERROR
-        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(UpdateAdminUserRequest.builder().phone("  ").build())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
-
-        // 5. SĐT sai định dạng -> 400 VALIDATION_ERROR
-        mockMvc.perform(patch("/api/v1/admin/users/" + director.getId())
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(UpdateAdminUserRequest.builder().phone("12345").build())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
-
-        // 6. userId <= 0 -> 400 VALIDATION_ERROR
-        mockMvc.perform(patch("/api/v1/admin/users/0")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(UpdateAdminUserRequest.builder().fullName("Test").build())))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.code", is("VALIDATION_ERROR")));
-
-        // 7. userId không tồn tại -> 404 USER_NOT_FOUND
-        mockMvc.perform(patch("/api/v1/admin/users/999999999")
-                        .header("Authorization", "Bearer " + adminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(UpdateAdminUserRequest.builder().fullName("Test").build())))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.error.code", is("USER_NOT_FOUND")));
-    }
-
-    @Test
     @DisplayName("API-ADM-04 (PATCH /status): khóa CUSTOMER thu hồi ngay refresh token, chặn access token & login; mở khóa đăng nhập lại được")
     void updateUserStatusLocksCustomerRevokesTokensAndUnlocks() throws Exception {
         String tag = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
@@ -795,8 +679,6 @@ class AdminUserTests {
                 .role("DIRECTOR")
                 .build();
         String payload = objectMapper.writeValueAsString(sampleReq);
-        String patchPayload = objectMapper.writeValueAsString(
-                UpdateAdminUserRequest.builder().fullName("RBAC Patch").build());
         String statusPayload = objectMapper.writeValueAsString(
                 UpdateAdminUserStatusRequest.builder().status("LOCKED").build());
         String resetPayload = objectMapper.writeValueAsString(
@@ -808,10 +690,6 @@ class AdminUserTests {
         mockMvc.perform(post("/api/v1/admin/users")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(patchPayload))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -830,11 +708,6 @@ class AdminUserTests {
                         .header("Authorization", "Bearer " + lockedAdminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
-                .andExpect(status().isUnauthorized());
-        mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId())
-                        .header("Authorization", "Bearer " + lockedAdminToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(patchPayload))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
                         .header("Authorization", "Bearer " + lockedAdminToken)
@@ -856,11 +729,6 @@ class AdminUserTests {
                             .header("Authorization", "Bearer " + forbiddenToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(payload))
-                    .andExpect(status().isForbidden());
-            mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId())
-                            .header("Authorization", "Bearer " + forbiddenToken)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(patchPayload))
                     .andExpect(status().isForbidden());
             mockMvc.perform(patch("/api/v1/admin/users/" + customer.getId() + "/status")
                             .header("Authorization", "Bearer " + forbiddenToken)
