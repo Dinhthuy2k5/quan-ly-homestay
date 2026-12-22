@@ -3,6 +3,7 @@ import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  BadgeDollarSign,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
@@ -45,6 +46,10 @@ const STATUS_BAR_STYLES = {
     bar: 'border-emerald-600 bg-emerald-500 text-white hover:bg-emerald-600',
   },
 };
+
+function hasApprovedBasePrice(room) {
+  return room?.basePrice != null && Number(room.basePrice) > 0;
+}
 
 function parseDateParts(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -296,12 +301,26 @@ export default function ManagerRoomCalendarPage() {
     [rooms]
   );
 
-  // Số phòng ACTIVE còn trống mỗi ngày trong khung 14 ngày
+  // Các phòng đang mở (ACTIVE) nhưng chưa có quy tắc giá cơ bản (BASE) được Giám đốc duyệt
+  const unpricedActiveRooms = useMemo(
+    () =>
+      rooms
+        .filter((r) => r.status === 'ACTIVE' && !hasApprovedBasePrice(r))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi')),
+    [rooms]
+  );
+
+  const bookableRoomsCount = useMemo(
+    () => rooms.filter((r) => r.status === 'ACTIVE' && hasApprovedBasePrice(r)).length,
+    [rooms]
+  );
+
+  // Số phòng ACTIVE đã có giá cơ bản còn trống mỗi ngày trong khung 14 ngày
   const dailyAvailableCounts = useMemo(() => {
-    const activeRooms = rooms.filter((r) => r.status === 'ACTIVE');
+    const bookableRooms = rooms.filter((r) => r.status === 'ACTIVE' && hasApprovedBasePrice(r));
     return days.map((day) => {
       let free = 0;
-      for (const room of activeRooms) {
+      for (const room of bookableRooms) {
         if (!occupiedCellKeys.has(`${Number(room.id)}|${day.key}`)) {
           free += 1;
         }
@@ -314,7 +333,7 @@ export default function ManagerRoomCalendarPage() {
   const isAtToday = startDate === todayStr;
 
   const handleEmptyCellClick = (room, dayKey) => {
-    if (room.status !== 'ACTIVE') return;
+    if (room.status !== 'ACTIVE' || !hasApprovedBasePrice(room)) return;
     if (dayKey < todayStr) return;
     if (occupiedCellKeys.has(`${Number(room.id)}|${dayKey}`)) return;
 
@@ -512,6 +531,51 @@ export default function ManagerRoomCalendarPage() {
         </div>
       </section>
 
+      {!loadingRooms && unpricedActiveRooms.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <div className="min-w-0 text-xs sm:text-sm">
+              <p className="font-bold text-amber-950">
+                Có {unpricedActiveRooms.length} phòng đang mở nhưng chưa có quy tắc giá cơ bản
+              </p>
+              <p className="mt-0.5 text-amber-900/90">
+                <span className="font-semibold">
+                  {unpricedActiveRooms.map((r) => r.name).join(', ')}
+                </span>{' '}
+                tạm thời không thể đặt phòng. Hãy gửi đề xuất quy tắc giá cơ bản để Giám đốc phê duyệt.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {unpricedActiveRooms.length <= 3 ? (
+              unpricedActiveRooms.map((room) => (
+                <Link
+                  key={room.id}
+                  to={`/manager/price-rules?proposeBaseRoomId=${room.id}`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100/70"
+                >
+                  <BadgeDollarSign className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                  <span>Đề xuất giá {room.name}</span>
+                </Link>
+              ))
+            ) : (
+              <Link
+                to={`/manager/price-rules?proposeBaseRoomId=${unpricedActiveRooms[0].id}`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-amber-700"
+              >
+                <BadgeDollarSign className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Gửi đề xuất quy tắc giá</span>
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -560,8 +624,13 @@ export default function ManagerRoomCalendarPage() {
                     Phòng / Loại phòng
                   </span>
                   <span className="mt-0.5 text-xs font-semibold text-[var(--color-ink)] tabular-nums">
-                    {activeRoomsCount}/{rooms.length} phòng đang mở
+                    {bookableRoomsCount}/{rooms.length} phòng sẵn sàng đặt
                   </span>
+                  {unpricedActiveRooms.length > 0 && (
+                    <span className="text-[10px] font-semibold text-amber-700 tabular-nums">
+                      {activeRoomsCount} đang mở · {unpricedActiveRooms.length} chưa có giá
+                    </span>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-[repeat(14,minmax(0,1fr))] divide-x divide-[var(--color-border)]">
@@ -635,7 +704,9 @@ export default function ManagerRoomCalendarPage() {
                       {group.rooms.map((room) => {
                         const isLocked = room.status === 'LOCKED';
                         const isInactive = room.status === 'INACTIVE';
-                        const isBookableRoom = room.status === 'ACTIVE';
+                        const isActiveRoom = room.status === 'ACTIVE';
+                        const isMissingPrice = isActiveRoom && !hasApprovedBasePrice(room);
+                        const isBookableRoom = isActiveRoom && !isMissingPrice;
                         const roomBookings = bookingsByRoomId.get(Number(room.id)) || [];
 
                         return (
@@ -653,6 +724,16 @@ export default function ManagerRoomCalendarPage() {
                                 >
                                   {room.name}
                                 </Link>
+                                {isMissingPrice && (
+                                  <Link
+                                    to={`/manager/price-rules?proposeBaseRoomId=${room.id}`}
+                                    title={`${room.name} chưa có giá cơ bản được duyệt — bấm để gửi đề xuất giá`}
+                                    className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 transition hover:bg-amber-100"
+                                  >
+                                    <BadgeDollarSign className="h-2.5 w-2.5" />
+                                    Chưa có giá
+                                  </Link>
+                                )}
                                 {isLocked && (
                                   <span
                                     title={room.statusReason || 'Phòng đang tạm khóa'}
@@ -676,6 +757,14 @@ export default function ManagerRoomCalendarPage() {
                                 {isBookableRoom && (
                                   <span className="text-emerald-700 font-medium">· Đang mở</span>
                                 )}
+                                {isMissingPrice && (
+                                  <Link
+                                    to={`/manager/price-rules?proposeBaseRoomId=${room.id}`}
+                                    className="font-semibold text-amber-700 hover:underline"
+                                  >
+                                    · Đề xuất giá →
+                                  </Link>
+                                )}
                               </div>
                             </div>
 
@@ -695,18 +784,22 @@ export default function ManagerRoomCalendarPage() {
                                     title={
                                       canQuickBook
                                         ? `Đặt phòng hộ: ${room.name} từ ${formatDate(day.key)}`
-                                        : !isBookableRoom
-                                          ? `${room.name} hiện không nhận đặt`
-                                          : undefined
+                                        : isMissingPrice
+                                          ? `${room.name} chưa có quy tắc giá cơ bản được duyệt — hãy gửi đề xuất giá trước khi đặt`
+                                          : !isBookableRoom
+                                            ? `${room.name} hiện không nhận đặt`
+                                            : undefined
                                     }
                                     className={`group/cell relative min-h-[60px] transition-colors ${
-                                      !isBookableRoom
-                                        ? 'bg-zinc-100/80'
-                                        : isToday
-                                          ? 'bg-[var(--color-primary-soft)]/30'
-                                          : day.isWeekend
-                                            ? 'bg-amber-50/40'
-                                            : 'bg-white'
+                                      isMissingPrice
+                                        ? 'bg-amber-50/45'
+                                        : !isBookableRoom
+                                          ? 'bg-zinc-100/80'
+                                          : isToday
+                                            ? 'bg-[var(--color-primary-soft)]/30'
+                                            : day.isWeekend
+                                              ? 'bg-amber-50/40'
+                                              : 'bg-white'
                                     } ${
                                       canQuickBook
                                         ? 'cursor-pointer hover:bg-[var(--color-primary-soft)]/50'

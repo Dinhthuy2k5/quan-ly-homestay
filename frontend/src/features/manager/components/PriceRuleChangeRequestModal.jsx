@@ -47,6 +47,17 @@ function mapErrorMessage(error) {
   return error.response?.data?.error?.message || 'Không thể gửi đề xuất thay đổi giá. Vui lòng thử lại sau.';
 }
 
+function buildDefaultBaseRuleName(rooms, targetRoomId) {
+  if (!targetRoomId) return '';
+  const room = rooms.find((r) => String(r.id) === String(targetRoomId));
+  const roomName = room?.name?.trim();
+  if (!roomName) return '';
+  if (/^phòng\b/i.test(roomName)) {
+    return `Giá cơ bản phòng${roomName.slice(5)}`;
+  }
+  return `Giá cơ bản phòng ${roomName}`;
+}
+
 export default function PriceRuleChangeRequestModal({
   isOpen,
   onClose,
@@ -55,18 +66,32 @@ export default function PriceRuleChangeRequestModal({
   activeRules = [],
   initialMode = 'CREATE',
   initialTargetRule = null,
+  initialRoomId = null,
 }) {
+  const defaultCreateRoomId = initialRoomId
+    ? String(initialRoomId)
+    : (rooms[0]?.id ? String(rooms[0].id) : '');
+  const initialSelectedRoomId = initialTargetRule?.roomId
+    ? String(initialTargetRule.roomId)
+    : defaultCreateRoomId;
+  const initialRuleType = initialTargetRule?.ruleType || 'BASE';
+
   const [requestType, setRequestType] = useState(initialMode);
   const [targetRuleId, setTargetRuleId] = useState(
     initialTargetRule?.id ? String(initialTargetRule.id) : (activeRules[0]?.id ? String(activeRules[0].id) : '')
   );
-  const [ruleType, setRuleType] = useState(initialTargetRule?.ruleType || 'BASE');
+  const [ruleType, setRuleType] = useState(initialRuleType);
 
   // Form fields for proposed rule
-  const [roomId, setRoomId] = useState(
-    initialTargetRule?.roomId ? String(initialTargetRule.roomId) : (rooms[0]?.id ? String(rooms[0].id) : '')
-  );
-  const [name, setName] = useState(initialTargetRule?.name || '');
+  const [roomId, setRoomId] = useState(initialSelectedRoomId);
+  const [name, setName] = useState(() => {
+    if (initialTargetRule?.name) return initialTargetRule.name;
+    if (initialMode === 'CREATE' && initialRuleType === 'BASE') {
+      return buildDefaultBaseRuleName(rooms, initialSelectedRoomId);
+    }
+    return '';
+  });
+  const [isNameCustomized, setIsNameCustomized] = useState(Boolean(initialTargetRule?.name));
   const [basePrice, setBasePrice] = useState(
     initialTargetRule?.basePrice != null ? String(initialTargetRule.basePrice) : ''
   );
@@ -94,10 +119,12 @@ export default function PriceRuleChangeRequestModal({
     setRequestType(type);
     setFormError('');
     if (type === 'CREATE') {
+      const nextRoomId = defaultCreateRoomId;
       setTargetRuleId('');
       setRuleType('BASE');
-      setRoomId(rooms.length > 0 ? String(rooms[0].id) : '');
-      setName('');
+      setRoomId(nextRoomId);
+      setName(buildDefaultBaseRuleName(rooms, nextRoomId));
+      setIsNameCustomized(false);
       setBasePrice('');
       setAdjustType('PERCENT');
       setAdjustValue('');
@@ -106,10 +133,35 @@ export default function PriceRuleChangeRequestModal({
       setEndDate('');
       setPriority(0);
     } else {
+      setIsNameCustomized(true);
       const target = initialTargetRule || activeRules[0];
       if (target) {
         handleTargetRuleChange(String(target.id));
       }
+    }
+  };
+
+  const handleRuleTypeChange = (nextRuleType) => {
+    setRuleType(nextRuleType);
+    if (requestType !== 'CREATE') return;
+    if (nextRuleType === 'BASE') {
+      const nextRoomId = roomId || defaultCreateRoomId;
+      if (!roomId && nextRoomId) {
+        setRoomId(nextRoomId);
+      }
+      if (!isNameCustomized || !name.trim()) {
+        setName(buildDefaultBaseRuleName(rooms, nextRoomId));
+        setIsNameCustomized(false);
+      }
+    } else if (!isNameCustomized) {
+      setName('');
+    }
+  };
+
+  const handleRoomChange = (nextRoomId) => {
+    setRoomId(nextRoomId);
+    if (requestType === 'CREATE' && ruleType === 'BASE' && !isNameCustomized) {
+      setName(buildDefaultBaseRuleName(rooms, nextRoomId));
     }
   };
 
@@ -445,7 +497,7 @@ export default function PriceRuleChangeRequestModal({
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       type="button"
-                      onClick={() => setRuleType('BASE')}
+                      onClick={() => handleRuleTypeChange('BASE')}
                       className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${ruleType === 'BASE'
                         ? 'border-[var(--color-primary)] bg-[var(--color-primary)]/5 ring-1 ring-[var(--color-primary)]'
                         : 'border-gray-200 bg-white hover:bg-gray-50'
@@ -456,7 +508,7 @@ export default function PriceRuleChangeRequestModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setRuleType('ADJUSTMENT')}
+                      onClick={() => handleRuleTypeChange('ADJUSTMENT')}
                       className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${ruleType === 'ADJUSTMENT'
                         ? 'border-[var(--color-primary)] bg-[var(--color-primary)]/5 ring-1 ring-[var(--color-primary)]'
                         : 'border-gray-200 bg-white hover:bg-gray-50'
@@ -478,9 +530,13 @@ export default function PriceRuleChangeRequestModal({
                   id="price-rule-name-input"
                   type="text"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setName(nextVal);
+                    setIsNameCustomized(nextVal.trim().length > 0);
+                  }}
                   placeholder={
-                    ruleType === 'BASE' ? 'Ví dụ: Giá tiêu chuẩn ngày thường' : 'Ví dụ: Phụ thu cuối tuần hè'
+                    ruleType === 'BASE' ? 'Ví dụ: Giá cơ bản phòng 201' : 'Ví dụ: Phụ thu cuối tuần hè'
                   }
                   className="h-10 w-full rounded-xl border border-gray-300 px-3 text-sm text-gray-900 focus:border-[var(--color-primary)] focus:outline-none"
                 />
@@ -495,7 +551,7 @@ export default function PriceRuleChangeRequestModal({
                   id="price-rule-room-select"
                   value={roomId}
                   disabled={requestType === 'UPDATE' && ruleType === 'BASE'}
-                  onChange={(e) => setRoomId(e.target.value)}
+                  onChange={(e) => handleRoomChange(e.target.value)}
                   className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm text-gray-900 disabled:bg-gray-100 disabled:text-gray-500"
                 >
                   {ruleType === 'ADJUSTMENT' && <option value="">Toàn cơ sở (tất cả các phòng)</option>}

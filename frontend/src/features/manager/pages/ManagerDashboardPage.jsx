@@ -13,7 +13,7 @@ import {
   Receipt,
   RefreshCw,
 } from 'lucide-react';
-import { getManagerBookingsApi } from '../api';
+import { getManagerBookingsApi, getManagerRoomsApi } from '../api';
 import {
   ActionQueueAndRoomsPanel,
   CARD_CLASS,
@@ -53,6 +53,7 @@ export default function ManagerDashboardPage() {
   const [pendingDepositCount, setPendingDepositCount] = useState(0);
   const [todayArrivalsCount, setTodayArrivalsCount] = useState(0);
   const [inHouseBookings, setInHouseBookings] = useState([]);
+  const [unpricedRooms, setUnpricedRooms] = useState([]);
 
   const scheduleSectionRef = useRef(null);
 
@@ -103,11 +104,13 @@ export default function ManagerDashboardPage() {
           depositRes,
           todayConfirmRes,
           inHouseRes,
+          activeRoomsRes,
         ] = await Promise.all([
           getManagerBookingsApi({ status: 'PENDING_APPROVAL', size: 5, sort: 'createdAt,desc', signal }),
           getManagerBookingsApi({ status: 'PENDING_DEPOSIT', size: 1, sort: 'createdAt,asc', signal }),
           getManagerBookingsApi({ status: 'CONFIRMED', fromDate: todayStr, toDate: todayStr, size: 1, signal }),
           getManagerBookingsApi({ status: 'CHECKED_IN', size: 50, sort: 'checkOutDate,asc', signal }),
+          getManagerRoomsApi({ status: 'ACTIVE', size: 100, signal }),
         ]);
 
         if (signal.aborted) return;
@@ -119,6 +122,11 @@ export default function ManagerDashboardPage() {
         setPendingDepositCount(depositRes.meta?.totalElements ?? depositRes.items.length);
         setTodayArrivalsCount(todayConfirmRes.meta?.totalElements ?? todayConfirmRes.items.length);
         setInHouseBookings(inHouseRes.items || []);
+        setUnpricedRooms(
+          (activeRoomsRes.items || [])
+            .filter((r) => r.basePrice == null || Number(r.basePrice) <= 0)
+            .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi'))
+        );
       } catch (err) {
         if (!signal.aborted) {
           setLiveError(getErrorMessage(err) || 'Không thể tải dữ liệu điều hành trực tiếp.');
@@ -429,6 +437,7 @@ export default function ManagerDashboardPage() {
             pendingDepositCount={pendingDepositCount}
             todayArrivalsCount={todayArrivalsCount}
             todayDeparturesCount={todayDeparturesCount}
+            unpricedRooms={unpricedRooms}
             todayStr={todayStr}
             loading={liveLoading}
           />

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   BadgeDollarSign,
   ChevronLeft,
   ChevronRight,
@@ -38,6 +40,7 @@ function errorMessage(error) {
 }
 
 export default function ManagerPriceRulesPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [filters, setFilters] = useState({ roomId: '', ruleType: '', status: '', fromDate: '', toDate: '' });
   const [page, setPage] = useState(0);
   const [items, setItems] = useState([]);
@@ -51,20 +54,45 @@ export default function ManagerPriceRulesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState('CREATE');
   const [selectedRule, setSelectedRule] = useState(null);
+  const [initialModalRoomId, setInitialModalRoomId] = useState(null);
   const [modalSession, setModalSession] = useState(0);
 
   // Toast thông báo phản hồi dùng chung
   const toast = useToast();
 
+  const proposeBaseRoomIdParam = searchParams.get('proposeBaseRoomId');
+
   useEffect(() => {
     let active = true;
     getManagerRoomsApi({ size: 100 })
       .then((res) => {
-        if (active && res?.items) setRooms(res.items);
+        if (!active || !res?.items) return;
+        setRooms(res.items);
+        if (proposeBaseRoomIdParam) {
+          const matched = res.items.find((r) => String(r.id) === String(proposeBaseRoomIdParam));
+          if (matched) {
+            setModalMode('CREATE');
+            setSelectedRule(null);
+            setInitialModalRoomId(matched.id);
+            setModalSession((s) => s + 1);
+            setModalOpen(true);
+          }
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('proposeBaseRoomId');
+          setSearchParams(nextParams, { replace: true });
+        }
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [reloadKey, proposeBaseRoomIdParam, searchParams, setSearchParams]);
+
+  const unpricedActiveRooms = useMemo(
+    () =>
+      rooms
+        .filter((r) => r.status === 'ACTIVE' && (r.basePrice == null || Number(r.basePrice) <= 0))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi')),
+    [rooms]
+  );
 
   const roomsMap = useMemo(() => {
     const map = {};
@@ -112,9 +140,10 @@ export default function ManagerPriceRulesPage() {
     setPage(update);
   };
 
-  const openModal = (mode, rule = null) => {
+  const openModal = (mode, rule = null, roomId = null) => {
     setModalMode(mode);
     setSelectedRule(rule);
+    setInitialModalRoomId(roomId);
     setModalSession((s) => s + 1);
     setModalOpen(true);
   };
@@ -164,6 +193,41 @@ export default function ManagerPriceRulesPage() {
           </button>
         </div>
       </header>
+
+      {unpricedActiveRooms.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+            <div className="min-w-0 text-sm">
+              <p className="font-bold text-amber-950">
+                Có {unpricedActiveRooms.length} phòng đang mở chưa có quy tắc giá cơ bản
+              </p>
+              <p className="mt-0.5 text-xs sm:text-sm text-amber-900/90">
+                <span className="font-semibold">
+                  {unpricedActiveRooms.map((r) => r.name).join(', ')}
+                </span>{' '}
+                sẽ chưa thể nhận đặt cho đến khi đề xuất giá cơ bản được Giám đốc phê duyệt.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {unpricedActiveRooms.map((room) => (
+              <button
+                key={room.id}
+                type="button"
+                onClick={() => openModal('CREATE', null, room.id)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100/70 cursor-pointer"
+              >
+                <Plus aria-hidden="true" className="h-3.5 w-3.5 text-amber-700" />
+                <span>Đề xuất giá {room.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <form
         onSubmit={(event) => { event.preventDefault(); setPage(0); }}
@@ -324,7 +388,7 @@ export default function ManagerPriceRulesPage() {
       {/* Modal đề xuất thay đổi giá */}
       {modalOpen && (
         <PriceRuleChangeRequestModal
-          key={`${modalMode}-${selectedRule?.id || 'new'}-${modalSession}`}
+          key={`${modalMode}-${selectedRule?.id || 'new'}-${initialModalRoomId || 'any'}-${modalSession}`}
           isOpen={modalOpen}
           onClose={() => setModalOpen(false)}
           onSuccess={handleRequestSuccess}
@@ -332,6 +396,7 @@ export default function ManagerPriceRulesPage() {
           activeRules={activeRules}
           initialMode={modalMode}
           initialTargetRule={selectedRule}
+          initialRoomId={initialModalRoomId}
         />
       )}
     </section>

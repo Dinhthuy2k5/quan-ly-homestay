@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  BadgeDollarSign,
   BellRing,
   CalendarClock,
   CheckCircle2,
@@ -625,12 +626,14 @@ export function ActionQueueAndRoomsPanel({
   pendingDepositCount,
   todayArrivalsCount,
   todayDeparturesCount,
+  unpricedRooms = [],
   todayStr,
   loading,
 }) {
   const approvalCount = pendingApproval.total;
+  const unpricedCount = unpricedRooms.length;
   const totalUrgent =
-    approvalCount + pendingDepositCount + todayArrivalsCount + todayDeparturesCount;
+    approvalCount + pendingDepositCount + todayArrivalsCount + todayDeparturesCount + unpricedCount;
 
   return (
     <div className="flex flex-col gap-5">
@@ -646,7 +649,7 @@ export function ActionQueueAndRoomsPanel({
             </h2>
           </div>
           <span
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-xl ${approvalCount > 0
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-xl ${approvalCount > 0 || unpricedCount > 0
               ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
               : 'bg-[var(--color-surface-soft)] text-[var(--color-muted)]'
               }`}
@@ -721,6 +724,33 @@ export function ActionQueueAndRoomsPanel({
                   </Link>
                 ))}
               </div>
+            )}
+
+            {/* Unpriced active rooms warning */}
+            {unpricedCount > 0 && (
+              <Link
+                to={`/manager/price-rules?proposeBaseRoomId=${unpricedRooms[0].id}`}
+                className="group flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-3 transition hover:bg-amber-100/70"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <BadgeDollarSign
+                    className="h-4 w-4 shrink-0 text-amber-700"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-amber-950">Phòng đang mở chưa có giá cơ bản</p>
+                    <p className="truncate text-[11px] text-amber-900/90">
+                      {unpricedRooms.map((r) => r.name).join(', ')} · Nên gửi đề xuất giá
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="rounded-full bg-amber-600 px-2.5 py-0.5 text-xs font-bold tabular-nums text-white">
+                    {unpricedCount}
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-amber-700 transition-transform group-hover:translate-x-0.5" />
+                </div>
+              </Link>
             )}
 
             {/* Pending deposit */}
