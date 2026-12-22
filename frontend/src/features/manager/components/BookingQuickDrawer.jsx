@@ -30,8 +30,15 @@ import { CHECK_IN_TIME, CHECK_OUT_DEADLINE } from '../../../lib/constants';
 export default function BookingQuickDrawer({ booking, onClose }) {
   const [detailState, setDetailState] = useState({ bookingId: null, detail: null, balance: null });
   const [copiedCode, setCopiedCode] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const bookingId = booking?.id ?? null;
+
+  useEffect(() => {
+    if (!bookingId) return undefined;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [bookingId]);
 
   useEffect(() => {
     if (!bookingId) return undefined;
@@ -75,6 +82,19 @@ export default function BookingQuickDrawer({ booking, onClose }) {
   const rooms = merged.rooms || booking.rooms || [];
   const checkInTime = merged.appliedPolicy?.checkInTime || CHECK_IN_TIME;
   const checkOutDeadline = merged.appliedPolicy?.checkOutDeadline || CHECK_OUT_DEADLINE;
+
+  // Chỉ cho phép hiện nút Nhận phòng khi đã đến giờ nhận phòng và chưa quá ngày trả phòng
+  // (đồng bộ với ManagerBookingsPage và ManagerBookingDetailPage).
+  const now = new Date(nowMs);
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const currentDateTimeStr = `${todayStr}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const checkInStartStr = `${merged.checkInDate}T${checkInTime}`;
+  const isCheckInTooEarly = currentDateTimeStr < checkInStartStr;
+  const isCheckInExpired = todayStr >= merged.checkOutDate;
+  const canCheckIn =
+    merged.status === 'CONFIRMED' && !isCheckInTooEarly && !isCheckInExpired;
+  const canCheckOut =
+    merged.status === 'CHECKED_IN' && !isCheckInTooEarly;
 
   const totalRoomPrice = balance?.roomTotalPrice ?? merged.roomTotalPrice ?? 0;
   const usedServiceTotal = balance?.usedServiceTotal ?? 0;
@@ -299,7 +319,7 @@ export default function BookingQuickDrawer({ booking, onClose }) {
             </Link>
           )}
 
-          {merged.status === 'CONFIRMED' && (
+          {canCheckIn && (
             <Link
               to={`/manager/bookings/${merged.id}`}
               state={{ openCheckIn: true }}
@@ -311,7 +331,15 @@ export default function BookingQuickDrawer({ booking, onClose }) {
             </Link>
           )}
 
-          {merged.status === 'CHECKED_IN' && (
+          {merged.status === 'CONFIRMED' && !canCheckIn && (
+            <p className="rounded-xl border border-[var(--color-border)] bg-white/80 px-3 py-2 text-center text-xs text-[var(--color-muted)]">
+              {isCheckInTooEarly
+                ? `Chưa đến giờ nhận phòng (mở từ ${checkInTime} ngày ${formatDate(merged.checkInDate)})`
+                : 'Đã quá hạn nhận phòng của đơn đặt này'}
+            </p>
+          )}
+
+          {canCheckOut && (
             <Link
               to={`/manager/bookings/${merged.id}/check-out`}
               onClick={onClose}

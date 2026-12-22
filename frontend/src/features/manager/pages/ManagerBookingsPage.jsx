@@ -76,27 +76,21 @@ function getLocalDateTimeParts(timestampMs) {
 
 function deriveBookingFlags(booking, nowMs) {
   const { todayStr, currentDateTimeStr } = getLocalDateTimeParts(nowMs);
-  const checkInStartStr = booking.checkInDate ? `${booking.checkInDate}T${CHECK_IN_TIME}` : null;
-  const stayEndStr = booking.checkOutDate ? `${booking.checkOutDate}T${CHECK_OUT_DEADLINE}` : null;
+  const checkInStartStr = `${booking.checkInDate}T${CHECK_IN_TIME}`;
+  const stayEndStr = `${booking.checkOutDate}T${CHECK_OUT_DEADLINE}`;
 
-  const canCheckIn = Boolean(
+  const canCheckIn =
     booking.status === 'CONFIRMED' &&
-      checkInStartStr &&
-      booking.checkOutDate &&
-      currentDateTimeStr >= checkInStartStr &&
-      todayStr < booking.checkOutDate
-  );
+    currentDateTimeStr >= checkInStartStr &&
+    todayStr < booking.checkOutDate;
 
-  const isLateCheckOut = Boolean(
+  const isLateCheckOut =
     booking.status === 'CHECKED_IN' &&
-      stayEndStr &&
-      currentDateTimeStr > stayEndStr
-  );
+    currentDateTimeStr > stayEndStr;
 
-  const canCheckOut = Boolean(
+  const canCheckOut =
     booking.status === 'CHECKED_IN' &&
-      (!checkInStartStr || currentDateTimeStr >= checkInStartStr)
-  );
+    currentDateTimeStr >= checkInStartStr;
 
   let daysUntilCheckIn = -Infinity;
   if (booking.checkInDate) {
