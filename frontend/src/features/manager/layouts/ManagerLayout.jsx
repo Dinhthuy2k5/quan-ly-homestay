@@ -326,8 +326,8 @@ export function ManagerLayout() {
 
       {/* Bố cục 2 cột tiêu chuẩn: Cột dọc điều hành bên trái, Nội dung bên phải */}
       <div className="flex flex-col lg:flex-row lg:items-start lg:gap-8">
-        {/* Cột dọc bên trái (Desktop Sidebar) */}
-        <aside className="hidden lg:flex lg:w-68 xl:w-72 shrink-0 flex-col gap-4 lg:sticky lg:top-24">
+        {/* Cột dọc bên trái (Desktop Sidebar) - cuộn độc lập trong viewport để không bị kẹt theo nội dung chính */}
+        <aside className="hidden lg:flex lg:w-68 xl:w-72 shrink-0 flex-col gap-3.5 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 sidebar-scroll">
           {/* Thẻ thông tin tóm tắt Homestay */}
           <div className="rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[var(--shadow-1)] space-y-3.5">
             <div className="flex items-start justify-between gap-2">
@@ -377,14 +377,14 @@ export function ManagerLayout() {
             <div className="px-3 pt-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-muted)]">
               Danh mục điều hành
             </div>
-            <nav className="flex flex-col space-y-1" aria-label="Menu quản lý">
+            <nav className="flex flex-col space-y-0.5" aria-label="Menu quản lý">
               {NAV_ITEMS.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={item.end}
                   className={({ isActive }) =>
-                    `group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-all ${isActive
+                    `group flex items-center justify-between rounded-xl px-3.5 py-2 text-sm font-semibold transition-all ${isActive
                       ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-bold border border-[var(--color-primary-disabled)] shadow-xs'
                       : 'text-[var(--color-body)] hover:bg-[var(--color-surface-soft)] hover:text-[var(--color-ink)] border border-transparent'
                     }`

@@ -94,6 +94,29 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+/* Thanh cuộn mảnh cho sidebar điều hành độc lập với phần nội dung chính */
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 113, 0.28) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(113, 113, 113, 0.25);
+  border-radius: 9999px;
+}
+
+.sidebar-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(113, 113, 113, 0.45);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

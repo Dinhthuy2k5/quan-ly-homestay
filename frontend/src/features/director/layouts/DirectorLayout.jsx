@@ -120,7 +120,7 @@ export function DirectorLayout() {
 
       {/* Bố cục 2 cột chuẩn đồng bộ với ManagerLayout */}
       <div className="flex flex-col lg:flex-row lg:items-start lg:gap-8">
-        <aside className="hidden lg:flex lg:w-68 xl:w-72 shrink-0 flex-col gap-4 lg:sticky lg:top-24">
+        <aside className="hidden lg:flex lg:w-68 xl:w-72 shrink-0 flex-col gap-3.5 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 sidebar-scroll">
           {/* Thẻ thông tin vai trò Giám đốc */}
           <div className="rounded-2xl border border-[var(--color-border)] bg-white p-4 shadow-[var(--shadow-1)] space-y-3">
             <div className="flex items-center gap-2.5 min-w-0">

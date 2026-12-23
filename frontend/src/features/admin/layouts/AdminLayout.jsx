@@ -54,7 +54,7 @@ export function AdminLayout() {
 
       {/* Bố cục 2 cột gọn gàng: sidebar 232px nhường tối đa chiều ngang cho bảng dữ liệu */}
       <div className="flex flex-col lg:flex-row lg:items-start lg:gap-6">
-        <aside className="hidden lg:flex lg:w-58 xl:w-60 shrink-0 flex-col gap-3 lg:sticky lg:top-24">
+        <aside className="hidden lg:flex lg:w-58 xl:w-60 shrink-0 flex-col gap-3 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 sidebar-scroll">
           <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white shadow-[var(--shadow-1)]">
             {/* Đầu thẻ định danh Admin */}
             <div className="border-b border-[var(--color-border)] p-4">
