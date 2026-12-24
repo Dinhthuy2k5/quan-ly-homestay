@@ -9,6 +9,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Dinhthuy2k5/quan-ly-homestay/actions/workflows/ci.yml"><img src="https://github.com/Dinhthuy2k5/quan-ly-homestay/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/Java-21-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" alt="Java 21" />
   <img src="https://img.shields.io/badge/Spring_Boot-4.1.1-6DB33F?style=for-the-badge&logo=springboot&logoColor=white" alt="Spring Boot 4.1.1" />
   <img src="https://img.shields.io/badge/React-19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React 19" />
@@ -19,6 +24,7 @@
 
 <p align="center">
   <a href="#gioi-thieu">Giới thiệu</a> &nbsp;•&nbsp;
+  <a href="#giao-dien">Giao diện</a> &nbsp;•&nbsp;
   <a href="#tinh-nang">Tính năng</a> &nbsp;•&nbsp;
   <a href="#kien-truc">Kiến trúc</a> &nbsp;•&nbsp;
   <a href="#cong-nghe">Công nghệ</a> &nbsp;•&nbsp;
@@ -45,6 +51,54 @@
 | 🛎️ **Quản lý cơ sở** (`MANAGER`) | Vận hành hằng ngày tại 1 cơ sở được giao | **Lịch phòng Tape Chart 14 ngày**, đơn đặt phòng kiểu **Folio + in hóa đơn A4**, quản lý phòng/dịch vụ/chi phí |
 | 📊 **Giám đốc** (`DIRECTOR`) | Quản trị chuỗi, duyệt giá & kiểm toán | **Trung tâm điều hành chuỗi**, báo cáo **OCC / ADR / RevPAR**, xuất Excel CSV, **kiểm toán chi phí bất biến** |
 | 🛡️ **Quản trị viên** (`ADMIN`) | Quản lý tài khoản & an toàn truy cập | Quản trị toàn bộ 4 vai trò, khóa/mở khóa chống khóa nhầm Admin cuối, đặt lại mật khẩu |
+
+---
+
+<a id="giao-dien"></a>
+## 📸 Giao diện sản phẩm
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/01-public-home.jpg" alt="Trang chủ & Tìm phòng trống" />
+      <br /><sub><b>Trang chủ & Tìm kiếm phòng trống</b> (<code>/</code>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/02-customer-booking-detail.png" alt="Chi tiết đơn đặt phòng & Đếm ngược giữ chỗ" />
+      <br /><sub><b>Chi tiết đơn đặt & Đếm ngược giữ chỗ</b> (<code>/customer/bookings/:id</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/03-manager-dashboard.png" alt="Trung tâm điều hành Quản lý cơ sở" />
+      <br /><sub><b>Trung tâm điều hành Quản lý</b> (<code>/manager/dashboard</code>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/04-manager-calendar.png" alt="Lịch phòng trực quan Tape Chart" />
+      <br /><sub><b>Lịch phòng trực quan Tape Chart</b> (<code>/manager/calendar</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/05-manager-services.jpg" alt="Quản lý dịch vụ có ảnh" />
+      <br /><sub><b>Quản lý dịch vụ kèm hình ảnh</b> (<code>/manager/services</code>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/06-manager-reports.png" alt="Báo cáo cơ sở" />
+      <br /><sub><b>Báo cáo cơ sở (Tổng quan · Tài chính · Công suất)</b> (<code>/manager/reports</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/07-director-price-requests.png" alt="Giám đốc phê duyệt quy tắc giá" />
+      <br /><sub><b>Giám đốc đối chiếu & phê duyệt giá</b> (<code>/director/price-requests</code>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./assets/screenshots/08-director-policies.png" alt="Chính sách toàn công ty" />
+      <br /><sub><b>Cấu hình 4 nhóm chính sách toàn chuỗi</b> (<code>/director/policies</code>)</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -90,7 +144,7 @@
 <summary><h3>🛡️ 4. Quản trị viên (<code>ADMIN</code>)</h3></summary>
 
 - **Quản lý toàn bộ tài khoản (`/admin/users`)**: tra cứu, lọc theo vai trò/trạng thái và tìm kiếm cả 4 vai trò; hiển thị kèm cơ sở phụ trách (chỉ đọc) của Quản lý.
-- **Nghiệp vụ tài khoản an toàn**: tạo tài khoản nội bộ (`MANAGER`, `DIRECTOR`, `ADMIN`), cập nhật thông tin cơ bản, đặt lại mật khẩu và khóa/mở khóa tài khoản có cơ chế khóa ghi DB chống khóa nhầm Admin cuối cùng.
+- **Nghiệp vụ tài khoản an toàn**: tạo tài khoản nội bộ (`MANAGER`, `DIRECTOR`, `ADMIN`), đặt lại mật khẩu và khóa/mở khóa tài khoản có cơ chế khóa ghi DB chống khóa nhầm Admin cuối cùng (hồ sơ cá nhân do chính chủ tài khoản tự cập nhật).
 
 </details>
 
@@ -148,12 +202,14 @@ flowchart LR
 
 ```text
 quan_ly_homestay/
+├── .github/workflows/ci.yml      # GitHub Actions CI (Frontend test/lint/build & Backend compile)
+├── assets/screenshots/           # Ảnh chụp màn hình sản phẩm hiển thị trên README
 ├── database/
 │   └── homestay-database.sql     # Script khởi tạo schema & dữ liệu mẫu MySQL 8.0 (homestayv4)
 ├── homestay-backend/             # Backend Spring Boot 4 / Java 21
-│   ├── src/main/java/            # 16 domain packages · 28 REST Controllers
+│   ├── src/main/java/            # 16 domain packages · 28 REST Controllers · 112 REST APIs
 │   ├── src/main/resources/       # application.yaml
-│   ├── src/test/java/            # 19 bộ kiểm thử tích hợp & đơn vị
+│   ├── src/test/java/            # 19 bộ kiểm thử tích hợp & đơn vị (347 @Test)
 │   ├── .env.example              # Mẫu biến môi trường cục bộ
 │   └── README.md                 # Tài liệu chi tiết Backend
 ├── frontend/                     # Frontend React 19 / Vite 8
@@ -161,6 +217,7 @@ quan_ly_homestay/
 │   ├── src/components/           # UI dùng chung, Toast, ProtectedRoute
 │   ├── src/lib/                  # API client, format, validation, VietQR, CSV export, unit tests
 │   └── README.md                 # Tài liệu chi tiết Frontend
+├── LICENSE                       # Giấy phép MIT
 └── storage/                      # Thư mục lưu tệp tải lên runtime (ảnh cơ sở/phòng/dịch vụ, chứng từ)
 ```
 
